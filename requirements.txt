@@ -1,4 +1,0 @@
-langchain-core
-langchain-ollama
-langgraph
-rich

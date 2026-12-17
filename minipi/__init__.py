@@ -1,1 +1,0 @@
-"""MiniPi package."""

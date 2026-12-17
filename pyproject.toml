@@ -1,0 +1,49 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pipy-agent"
+version = "0.1.0"
+description = "A Python port of the Pi coding agent, built on LangChain and LangGraph"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "langchain-core>=1.0,<2",
+    "langgraph>=1.0,<2",
+    "langchain-ollama>=1.0,<2",
+    "pydantic>=2.7,<3",
+    "rich>=13.7",
+]
+
+[project.optional-dependencies]
+openai = ["langchain-openai>=1.0,<2"]
+anthropic = ["langchain-anthropic>=1.0,<2"]
+tui = ["textual>=0.80"]
+all = ["pipy-agent[openai,anthropic,tui]"]
+dev = ["pipy-agent[all]", "pytest>=8", "ruff>=0.6", "mypy>=1.10"]
+
+[project.scripts]
+pipy = "pipy.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pipy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]

@@ -1,0 +1,222 @@
+"""Command-line entry point: ``pipy [options] [@files...] [messages...]``.
+
+Mirrors Pi's CLI: interactive by default, ``-p`` for print mode, ``--mode json``
+for an event stream, ``-c``/``-r``/``--session`` to continue, resume or open a session.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+from pipy import __version__
+from pipy.config import ALL_TOOLS
+from pipy.core.dotenv import load_dotenv
+from pipy.core.models import PROVIDERS, ModelConfigError, parse_model_ref
+from pipy.core.runtime import AgentSession
+from pipy.core.session import SessionManager, list_sessions
+from pipy.core.settings import Settings, apply_tool_selection, load_settings
+from pipy.log import get_logger, setup_logging
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="pipy", description="A minimal coding agent (Python port of Pi).")
+    parser.add_argument("messages", nargs="*", help="Messages to send. Arguments starting with @ attach files.")
+    parser.add_argument("-p", "--print", action="store_true", help="Run the messages, print the answer, exit")
+    parser.add_argument("--mode", choices=["text", "json"], default="text", help="Output mode for -p (default: text)")
+    parser.add_argument(
+        "--ui", choices=["repl", "tui", "web"], default="repl", help="Interactive interface (default: repl)"
+    )
+    parser.add_argument("--port", type=int, help="Port for --ui web (default: 8765, or a free one)")
+    parser.add_argument("--no-browser", action="store_true", help="With --ui web, do not open a browser")
+    parser.add_argument(
+        "--log-level",
+        choices=["debug", "info", "warning", "error", "off"],
+        help="Terminal log detail (default: info for --ui web, warning otherwise; env PIPY_LOG_LEVEL)",
+    )
+    parser.add_argument("--log-file", type=Path, help="Log file (default: ~/.pipy/agent/logs/pipy.log)")
+    parser.add_argument("--no-log-file", action="store_true", help="Do not write a log file")
+    parser.add_argument(
+        "-c", "--continue", dest="continue_", action="store_true", help="Continue the most recent session"
+    )
+    parser.add_argument("-r", "--resume", action="store_true", help="Pick a session to resume")
+    parser.add_argument("--session", type=Path, help="Open a specific session file")
+    parser.add_argument("--no-session", action="store_true", help="Do not save the session")
+    parser.add_argument(
+        "--provider", help=f"Model provider: {', '.join(PROVIDERS)}, or one defined in settings.json"
+    )
+    parser.add_argument("--model", help="Model id, optionally provider/model")
+    parser.add_argument(
+        "--base-url", help="Base URL for the ollama, openai or anthropic provider (presets have their own)"
+    )
+    parser.add_argument(
+        "--tools", help=f"Comma-separated tools; +name adds, -name removes. Available: {','.join(ALL_TOOLS)}"
+    )
+    parser.add_argument("--no-tools", action="store_true", help="Disable all built-in tools")
+    parser.add_argument("--system-prompt", help="Replace the default system prompt (text or path to a file)")
+    parser.add_argument("--append-system-prompt", help="Append text (or a file's contents) to the system prompt")
+    parser.add_argument("--max-turns", type=int, help="Maximum model turns per prompt")
+    parser.add_argument("--version", action="version", version=f"pipy {__version__}")
+    return parser
+
+
+def _text_or_file(value: str | None) -> str | None:
+    if value and len(value) < 4096:
+        path = Path(value).expanduser()
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    return value
+
+
+def apply_cli_overrides(settings: Settings, args: argparse.Namespace) -> None:
+    if args.provider:
+        settings.provider = args.provider
+    if args.model:
+        settings.provider, settings.model = parse_model_ref(args.model, settings.provider, settings)
+    if args.base_url:
+        settings.base_url = args.base_url
+    if args.no_tools:
+        settings.default_tools = []
+    elif args.tools:
+        settings.default_tools = apply_tool_selection(settings.default_tools, args.tools.split(","))
+    if args.system_prompt:
+        settings.system_prompt = _text_or_file(args.system_prompt)
+    if args.append_system_prompt:
+        settings.append_system_prompt = _text_or_file(args.append_system_prompt)
+    if args.max_turns:
+        settings.max_turns = args.max_turns
+
+
+def build_initial_messages(raw: list[str], cwd: Path, stdin_text: str | None = None) -> list[str]:
+    """Attach ``@file`` arguments (and piped stdin) to the first message, as Pi does."""
+    attachments: list[str] = []
+    messages: list[str] = []
+    for item in raw:
+        if item.startswith("@") and len(item) > 1:
+            path = (cwd / Path(item[1:]).expanduser()).resolve()
+            if not path.is_file():
+                raise FileNotFoundError(f"File not found: {item[1:]}")
+            content = path.read_text(encoding="utf-8", errors="replace")
+            attachments.append(f'<file name="{path.as_posix()}">\n{content}\n</file>')
+        else:
+            messages.append(item)
+    if stdin_text and stdin_text.strip():
+        attachments.append(stdin_text.strip())
+    if attachments:
+        first = messages[0] if messages else ""
+        combined = "\n\n".join(attachments) + (f"\n\n{first}" if first else "")
+        messages = [combined, *messages[1:]]
+    return messages
+
+
+def pick_session(cwd: Path) -> SessionManager:
+    sessions = [s for s in list_sessions(cwd) if s.message_count]
+    if not sessions:
+        print("No saved sessions for this folder; starting a new one.")
+        return SessionManager.create(cwd)
+    for index, info in enumerate(sessions[:20], start=1):
+        label = info.name or info.first_message or "(no messages)"
+        print(f"{index:>2}. {info.modified:%Y-%m-%d %H:%M}  {info.message_count:>3} msgs  {label}")
+    choice = input("Resume which session? [1] ").strip() or "1"
+    try:
+        return SessionManager.open(sessions[int(choice) - 1].path)
+    except (ValueError, IndexError):
+        print("Invalid choice; starting a new session.")
+        return SessionManager.create(cwd)
+
+
+def open_session(args: argparse.Namespace, cwd: Path) -> SessionManager:
+    if args.no_session:
+        return SessionManager.create(cwd, persist=False)
+    if args.session:
+        return SessionManager.open(args.session.expanduser())
+    if args.continue_:
+        return SessionManager.continue_recent(cwd)
+    if args.resume:
+        return pick_session(cwd)
+    return SessionManager.create(cwd)
+
+
+def _make_output_unicode_safe() -> None:
+    """Model replies often contain characters (e.g. U+2011) that Windows' cp1252 cannot encode.
+
+    Pipes and files get UTF-8; a console that still lacks a character prints a replacement
+    instead of crashing.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        if stream.isatty():
+            reconfigure(errors="replace")
+        else:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
+def _setup_logging(args: argparse.Namespace) -> Path | None:
+    level = args.log_level
+    if level is None and not os.environ.get("PIPY_LOG_LEVEL"):
+        level = "info" if args.ui == "web" and not args.print else "warning"
+    if args.ui == "tui" and not (args.print or args.mode == "json"):
+        level = "off"  # the TUI owns the screen; use the log file
+    try:
+        return setup_logging(level, log_file=args.log_file, file_logging=not args.no_log_file)
+    except ValueError as error:
+        print(f"pipy: {error}", file=sys.stderr)
+        return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    _make_output_unicode_safe()
+    args = build_parser().parse_args(argv)
+    cwd = Path.cwd().resolve()
+    dotenv_files = load_dotenv(cwd)  # API keys from .env; real environment variables win
+    log_file = _setup_logging(args)
+    log = get_logger("cli")
+    log.debug("pipy %s started in %s with %s", __version__, cwd, sys.argv[1:])
+    if log_file:
+        log.info("Log file: %s", log_file)
+    if dotenv_files:
+        log.info("Loaded .env: %s", ", ".join(str(p) for p in dotenv_files))
+    try:
+        settings = load_settings(cwd)
+        apply_cli_overrides(settings, args)
+        stdin_text = sys.stdin.read() if args.print and not sys.stdin.isatty() else None
+        messages = build_initial_messages(args.messages, cwd, stdin_text)
+        session = AgentSession(cwd, settings, open_session(args, cwd))
+        if args.model or args.provider:
+            # CLI choice wins over the model stored in a resumed session.
+            settings.provider, settings.model = parse_model_ref(
+                args.model or settings.model, args.provider or settings.provider, settings
+            )
+        _ = session.model  # Fail fast on provider configuration errors.
+    except (ValueError, FileNotFoundError, ModelConfigError) as error:
+        log.debug("Start-up failed", exc_info=True)
+        print(f"pipy: {error}", file=sys.stderr)
+        return 2
+
+    if args.print or args.mode == "json":
+        if not messages:
+            print("pipy: -p needs a message", file=sys.stderr)
+            return 2
+        from pipy.modes.print_mode import run_json, run_print
+
+        return run_json(session, messages) if args.mode == "json" else run_print(session, messages, stream=False)
+
+    if args.ui == "web":
+        from pipy.modes.web import run_web
+
+        return run_web(session, port=args.port, open_browser=not args.no_browser)
+    if args.ui == "tui":
+        from pipy.modes.tui import run_tui
+
+        return run_tui(session)
+    from pipy.modes.interactive import run_interactive
+
+    return run_interactive(session, messages)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

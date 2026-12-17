@@ -1,0 +1,180 @@
+"""Built-in slash commands shared by the REPL and the TUI."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from pipy.core.models import provider_status
+from pipy.core.runtime import AgentSession
+from pipy.core.session import SessionManager, list_sessions
+from pipy.core.settings import save_global_setting
+from pipy.log import get_logger, log_exception
+
+log = get_logger("commands")
+
+
+@dataclass
+class CommandOutcome:
+    output: str = ""
+    quit: bool = False
+    prefill: str | None = None  # text to place back in the input box (e.g. after /fork)
+    cleared: bool = False       # the transcript should be cleared
+
+
+Handler = Callable[[AgentSession, str], CommandOutcome]
+COMMANDS: dict[str, tuple[Handler, str]] = {}
+
+
+def command(name: str, help_text: str, *aliases: str) -> Callable[[Handler], Handler]:
+    def register(func: Handler) -> Handler:
+        for key in (name, *aliases):
+            COMMANDS[key] = (func, help_text)
+        return func
+
+    return register
+
+
+@command("help", "Show commands")
+def _help(session: AgentSession, _: str) -> CommandOutcome:
+    seen: set[str] = set()
+    lines = ["Commands:"]
+    for name, (func, text) in COMMANDS.items():
+        if func.__name__ in seen:
+            continue
+        seen.add(func.__name__)
+        lines.append(f"  /{name:<10} {text}")
+    for name, template in session.templates.items():
+        lines.append(f"  /{name:<10} {template.description} (template)")
+    for skill in session.skills:
+        lines.append(f"  /skill:{skill.name}  {skill.description[:60]}")
+    return CommandOutcome("\n".join(lines))
+
+
+@command("quit", "Quit", "exit", "q")
+def _quit(_: AgentSession, __: str) -> CommandOutcome:
+    return CommandOutcome(quit=True)
+
+
+@command("new", "Start a new session", "clear")
+def _new(session: AgentSession, _: str) -> CommandOutcome:
+    session.new_session()
+    return CommandOutcome("Started a new session.", cleared=True)
+
+
+@command("resume", "List sessions for this folder, or /resume N to open one")
+def _resume(session: AgentSession, arg: str) -> CommandOutcome:
+    sessions = [s for s in list_sessions(session.cwd, session.session.root) if s.message_count]
+    if not sessions:
+        return CommandOutcome("No saved sessions for this folder.")
+    if not arg.strip():
+        lines = ["Sessions (newest first). Use /resume N:"]
+        for index, info in enumerate(sessions[:20], start=1):
+            label = info.name or info.first_message or "(no messages)"
+            lines.append(f"  {index:>2}. {info.modified:%Y-%m-%d %H:%M}  {info.message_count:>3} msgs  {label}")
+        return CommandOutcome("\n".join(lines))
+    try:
+        info = sessions[int(arg) - 1]
+    except (ValueError, IndexError):
+        return CommandOutcome(f"No session {arg!r}.")
+    session.switch_session(SessionManager.open(info.path))
+    return CommandOutcome(f"Resumed {info.name or info.first_message or info.id}.", cleared=True)
+
+
+@command("fork", "List your messages, or /fork N to branch a new session from one")
+def _fork(session: AgentSession, arg: str) -> CommandOutcome:
+    messages = session.session.user_messages()
+    if not messages:
+        return CommandOutcome("Nothing to fork yet.")
+    if not arg.strip():
+        lines = ["Your messages. /fork N starts a new session just before message N:"]
+        for index, (_, text) in enumerate(messages, start=1):
+            first = text.strip().splitlines()[0][:70] if text.strip() else ""
+            lines.append(f"  {index:>2}. {first}")
+        return CommandOutcome("\n".join(lines))
+    try:
+        entry_id, _ = messages[int(arg) - 1]
+    except (ValueError, IndexError):
+        return CommandOutcome(f"No message {arg!r}.")
+    text = session.fork(entry_id)
+    return CommandOutcome("Forked into a new session. Edit and resend the message.", prefill=text, cleared=True)
+
+
+@command("model", "Show the model, or /model [provider/]name to switch")
+def _model(session: AgentSession, arg: str) -> CommandOutcome:
+    if not arg.strip():
+        return CommandOutcome(f"Model: {session.model_label}")
+    session.set_model(arg.strip())
+    save_global_setting("defaultProvider", session.settings.provider)
+    save_global_setting("defaultModel", session.settings.model)
+    return CommandOutcome(f"Switched to {session.model_label}.")
+
+
+@command("providers", "List model providers (local and cloud) and whether their API keys are set")
+def _providers(session: AgentSession, _: str) -> CommandOutcome:
+    rows = provider_status(session.settings)
+    width = max(len(name) for name, _, _ in rows)
+    lines = [f"  {name:<{width}}  {where:<5}  {ready}" for name, where, ready in rows]
+    lines.append(
+        "Switch with /model provider/model, e.g. /model groq/openai/gpt-oss-120b or /model ollama/qwen3:8b"
+    )
+    return CommandOutcome("\n".join(lines))
+
+
+@command("compact", "Summarise older messages, optionally with focus instructions")
+def _compact(session: AgentSession, arg: str) -> CommandOutcome:
+    before = session.context_tokens()
+    summary = session.compact(arg.strip() or None)
+    if summary is None:
+        return CommandOutcome("Nothing to compact yet.")
+    return CommandOutcome(f"Compacted ~{before:,} -> ~{session.context_tokens():,} tokens.")
+
+
+@command("session", "Show session info")
+def _session(session: AgentSession, _: str) -> CommandOutcome:
+    stats = session.session.stats()
+    lines = [
+        f"Session: {session.session.session_id}",
+        f"Name:    {session.session.name or '-'}",
+        f"File:    {session.session.path or '(not saved)'}",
+        f"Model:   {session.model_label}",
+        f"Tools:   {', '.join(session.tool_names) or '(none)'}",
+        f"Messages: {stats['user']} user, {stats['assistant']} assistant, {stats['tool']} tool results",
+        f"Context: ~{session.context_tokens():,} / {session.settings.context_window:,} tokens",
+    ]
+    if session.context_files:
+        lines.append("Context files: " + ", ".join(str(f.path) for f in session.context_files))
+    return CommandOutcome("\n".join(lines))
+
+
+@command("name", "Set the session name")
+def _name(session: AgentSession, arg: str) -> CommandOutcome:
+    if not arg.strip():
+        return CommandOutcome(f"Name: {session.session.name or '-'}")
+    session.session.set_name(arg.strip())
+    return CommandOutcome(f"Session named {arg.strip()!r}.")
+
+
+@command("reload", "Reload AGENTS.md, skills and prompt templates")
+def _reload(session: AgentSession, _: str) -> CommandOutcome:
+    session.reload_resources()
+    return CommandOutcome(
+        f"Reloaded: {len(session.context_files)} context files, {len(session.skills)} skills, "
+        f"{len(session.templates)} templates."
+    )
+
+
+def run_command(session: AgentSession, line: str) -> CommandOutcome | None:
+    """Run a built-in command. Returns None when ``line`` is not one (send it to the model)."""
+    if not line.startswith("/"):
+        return None
+    name, _, arg = line[1:].partition(" ")
+    entry = COMMANDS.get(name)
+    if entry is None:
+        return None
+    log.info("Command /%s %s", name, arg.strip())
+    try:
+        return entry[0](session, arg)
+    except Exception as error:  # noqa: BLE001 - show command errors, keep the UI alive
+        log_exception(log, "Command /%s failed: %s", name, error)
+        return CommandOutcome(f"Error: {error}")

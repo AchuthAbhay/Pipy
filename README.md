@@ -1,29 +1,284 @@
-# MiniPi
+# pipy
 
-MiniPi uses LangChain's Ollama integration and LangGraph to run a tool-calling
-agent loop. Final responses stream to the terminal as tokens arrive. Install
-and start Ollama, then ensure the configured model is available before
-launching the CLI.
+**A small, hackable coding agent for your terminal and browser, written in Python.**
 
-Install dependencies:
+pipy reads, edits and runs code in your project folder. It works with **local models** (Ollama,
+LM Studio, llama.cpp, vLLM) and **cloud models** (Groq, OpenRouter, OpenAI, Anthropic and other
+OpenAI-compatible APIs), and you can switch between them in the middle of a conversation.
 
-```powershell
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-Run MiniPi:
-
-```powershell
-.venv\Scripts\python.exe -m minipi.main
-```
+It is a Python port of the core of [Pi](https://github.com/badlogic/pi-mono)'s coding agent, built
+on [LangChain](https://python.langchain.com/) and [LangGraph](https://langchain-ai.github.io/langgraph/).
 
 ```text
-minipi/
-    __init__.py
-    main.py
-    config.py
-    llm.py
-    agent.py
-    tools/
-requirements.txt
+you  > `python check_calc.py` fails. Fix calc.py and rerun it.
+pipy ● $ python check_calc.py        ✓
+     ● read calc.py                  ✓
+     ● edit calc.py (2 changes)      ✓
+       - return sum(xs) / len(xs) + 1
+       + return sum(xs) / len(xs)
+     ● $ python check_calc.py        ✓  ALL OK
+     Fixed two bugs: `average` added 1 to the mean, and `maximum` returned the smallest item.
 ```
+
+## Features
+
+- **Seven tools**: `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, with Pi's argument names
+  and output limits (2,000 lines / 50 KB per result).
+- **Four interfaces**: a terminal REPL, a full-screen terminal UI, a **web UI** in your browser, and
+  a print/JSON mode for scripts and pipes.
+- **Any model**: local or cloud, chosen per run with `--model provider/model` or switched live with
+  `/model`.
+- **Sessions**: every chat is saved, so you can continue, resume, fork, rename or delete it. Long
+  chats are summarised automatically when they near the model's context window.
+- **Project context**: picks up `AGENTS.md` / `CLAUDE.md` rules, reusable **skills** (`SKILL.md`)
+  and **prompt templates** (`/review`, `/name args`).
+- **Logs**: each step is logged to the terminal with timings and token counts. Full tracebacks go
+  to a log file.
+- **No build step, few dependencies**: the web UI is one HTML file served by Python's standard library.
+
+## Quick start
+
+You need **Python 3.11+**. For local models, install [Ollama](https://ollama.com).
+
+```bash
+git clone https://github.com/AchuthAbhay/Pipy.git
+cd Pipy
+python -m venv .venv
+# Windows: .venv\Scripts\activate      macOS / Linux: source .venv/bin/activate
+pip install -e ".[all]"
+```
+
+Then pick a model.
+
+**Local (free, private, needs a decent GPU or patience):**
+
+```bash
+ollama pull qwen3:8b
+pipy --model ollama/qwen3:8b
+```
+
+**Cloud (fast, free tier available), e.g. Groq:** get a key at
+[console.groq.com](https://console.groq.com), then
+
+```bash
+cp .env.example .env            # Windows: copy .env.example .env
+# put your key in .env:  GROQ_API_KEY=gsk_...
+pipy --model groq/openai/gpt-oss-120b
+```
+
+**Web UI:**
+
+```bash
+pipy --ui web                   # opens your browser
+```
+
+On Windows you can also double-click `run_pipy.bat` (terminal) or `run_pipy_web.bat` (browser).
+Give `run_pipy_web.bat` a folder to work somewhere else: `run_pipy_web.bat D:\my\project`.
+
+> **Tip:** small local models often ignore tools or stop early. Tool-calling models such as
+> `qwen3:8b`, `qwen2.5-coder:7b` or larger work much better than the default `mistral:latest`.
+
+## Using pipy
+
+```bash
+pipy                                         # chat in the current folder
+pipy -p "summarise README.md"                # answer once and exit
+pipy @spec.md "implement this"               # attach files with @
+git diff | pipy -p "review this diff"        # piped input is attached too
+pipy --mode json "list the python files"     # JSONL event stream, for scripts
+pipy -c                                      # continue the last session in this folder
+pipy -r                                      # pick a session to resume
+pipy --ui tui                                # full-screen terminal UI
+pipy --tools read,grep,find,ls               # read-only agent
+```
+
+Inside a chat, type `/help`. The commands:
+
+| Command | What it does |
+|---|---|
+| `/model [provider/]name` | show or switch the model, e.g. `/model groq/openai/gpt-oss-120b` |
+| `/providers` | list providers, local or cloud, and whether their API keys are set |
+| `/new`, `/resume`, `/fork` | start, reopen or branch a session |
+| `/compact [focus]` | summarise older messages to free up context |
+| `/session`, `/name` | show session info, name the session |
+| `/reload`, `/quit` | reload AGENTS.md / skills / templates, exit |
+| `/skill:name`, `/template args` | run a skill or prompt template |
+
+## Web UI
+
+`pipy --ui web` starts a local server and opens the UI in your browser:
+
+- replies stream in as formatted markdown, with copy buttons on code blocks;
+- every tool call is a card: **red/green diffs** for edits, output for commands and file reads;
+- a **model picker** lists your Ollama models and the models of every cloud provider whose key is
+  set, each marked *local* or *cloud*;
+- a **sessions sidebar** to open, start or delete chats, a context meter, `/` completion, and
+  **Stop** (Esc).
+
+It only listens on `127.0.0.1`, and every request needs the random token in the link pipy prints
+at start-up. That way other websites open in your browser cannot drive the agent. Options:
+`--port 8765`, `--no-browser`. Stop takes effect between steps, so a running shell command
+finishes first.
+
+## Models and providers
+
+Prefix the model with its provider. Only the first segment names the provider, so model ids with
+slashes work as they are (`groq/openai/gpt-oss-120b`).
+
+| Provider | Runs | API key variable | Example |
+|---|---|---|---|
+| `ollama` (default) | local | none | `ollama/qwen3:8b` |
+| `lmstudio`, `llamacpp`, `vllm` | local | none | `lmstudio/qwen2.5-coder-7b` |
+| `groq` | cloud | `GROQ_API_KEY` | `groq/openai/gpt-oss-120b` |
+| `openrouter` | cloud | `OPENROUTER_API_KEY` | `openrouter/qwen/qwen3-coder` |
+| `together`, `deepseek`, `cerebras`, `fireworks`, `mistral` | cloud | `<NAME>_API_KEY` | `deepseek/deepseek-chat` |
+| `openai` | cloud | `OPENAI_API_KEY` | `openai/gpt-4.1` |
+| `anthropic` | cloud | `ANTHROPIC_API_KEY` | `anthropic/claude-sonnet-5-5` |
+
+**API keys** go in the shell or in a `.env` file: either `.env` in the folder you run pipy from, or
+`~/.pipy/agent/.env` for every project. Shell variables win over the project `.env`, which wins
+over the global one. `.env` is git-ignored; `.env.example` lists every key.
+
+**Your own server:** any OpenAI-compatible endpoint can be added under `providers` in
+`settings.json`:
+
+```json
+{
+  "providers": {
+    "my-server": { "baseUrl": "http://192.168.1.20:8000/v1", "apiKeyEnv": null, "local": true }
+  }
+}
+```
+
+**Free tiers have limits.** Groq's free tier allows about 8,000 tokens per minute, and a request
+that reads several large files can exceed it. pipy then says so. Start a new session, `/compact`,
+or switch model.
+
+## Configuration
+
+Settings are merged in this order: built-in defaults, `~/.pipy/agent/settings.json`,
+`./.pipy/settings.json`, environment variables, then command-line flags. See
+[`examples/settings.json`](examples/settings.json).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `defaultProvider` / `defaultModel` | `ollama` / `mistral:latest` | the model used at start-up (`/model` saves your choice here) |
+| `providers` | built-in presets | per-provider `baseUrl`, `apiKeyEnv`, `local` |
+| `baseUrl` | provider default | endpoint for `ollama`, `openai` or `anthropic` |
+| `contextWindow` | `32768` | when to auto-compact (also Ollama's `num_ctx`) |
+| `defaultTools` | `["read","bash","edit","write"]` | plain names replace the list, `+x` / `-x` modify it |
+| `maxTurns` | `50` | model turns per prompt |
+| `restrictToWorkspace` | `false` | file tools refuse paths outside the folder (see *Safety*) |
+| `compaction` | `{enabled, reserveTokens: 16384, keepRecentTokens: 20000}` | auto-compaction |
+| `systemPrompt` / `appendSystemPrompt` | none | replace or extend the system prompt |
+
+Environment variables: `PIPY_PROVIDER`, `PIPY_MODEL`, `PIPY_BASE_URL`, `OLLAMA_HOST`,
+`PIPY_LOG_LEVEL`, `PIPY_AGENT_DIR`.
+
+**Project context and extensions**
+
+| What | Where |
+|---|---|
+| Rules for the agent | `AGENTS.md` or `CLAUDE.md` in the project (and its parent folders), plus `~/.pipy/agent/AGENTS.md` for every project |
+| Skills | `./.pipy/skills/<name>/SKILL.md` or `~/.pipy/agent/skills/` (see [`examples/skills`](examples/skills)) |
+| Prompt templates | `./.pipy/prompts/*.md` or `~/.pipy/agent/prompts/` (see [`examples/prompts`](examples/prompts)) |
+| Saved sessions | `~/.pipy/agent/sessions/` |
+
+## Logs
+
+pipy logs each step to the terminal it runs in and to `~/.pipy/agent/logs/pipy.log`:
+
+```text
+22:58:52 INFO     ▶ Run started  groq/openai/gpt-oss-120b  'Fix calc.py and rerun it to confirm.'
+22:58:53 INFO       turn 1: model replied in 0.6s (1 tool call, 922 in / 43 out tokens)
+22:58:53 INFO         ✓ bash: python check_calc.py  (0.1s, 282 chars)
+22:58:56 INFO     ■ Run finished  (6 turns, 5 tool calls, 6,905 in / 357 out tokens, 3.5s)
+22:58:56 ERROR    ✖ Run failed after 0.0s: OpenAIModelNotFoundError: ... (traceback in ...pipy.log)
+```
+
+By default the terminal shows INFO with `--ui web`, only warnings and errors in the REPL and print
+modes, and nothing in the full-screen UI. Change it with `--log-level debug|info|warning|error|off`.
+The log file always records everything, including tracebacks. API keys are never logged, and
+prompts appear only as short previews.
+
+## Safety
+
+pipy runs shell commands and edits files on your machine, with your permissions. Some points:
+
+- Run it in folders you trust, and review what it changes (the web UI shows every diff).
+- `restrictToWorkspace` only limits the file tools. **`bash` can still reach any path.** For an
+  agent that cannot change anything, use `--tools read,grep,find,ls`.
+- A project's `.env` and `.pipy/settings.json` can change which model and endpoint pipy uses, so be
+  careful running it inside repositories you did not write.
+
+## How it works
+
+```text
+cli.py ──► AgentSession (core/runtime.py) ──► Agent (core/agent.py, a LangGraph graph)
+             │  settings, session file,          model ──(tool calls?)──► tools ──┐
+             │  AGENTS.md / skills / templates     ▲                              │
+             │                                     └──────────────────────────────┘
+             └─► events (core/events.py) ──► REPL · TUI · web UI · print/JSON
+```
+
+The model decides which tools to call. Results go back to the model, and the loop ends when it
+answers without tool calls (or after `maxTurns`). Every UI renders the same event stream.
+
+```text
+src/pipy/
+  cli.py              command-line entry point, picks a mode
+  config.py           paths (~/.pipy/agent, ./.pipy) and constants
+  log.py              terminal + file logging
+  core/
+    agent.py          LangGraph agent loop and tool execution
+    runtime.py        AgentSession: settings + session + resources + model + agent
+    models.py         chat-model factory for every provider, model listing
+    session.py        JSONL session files (tree of entries, fork, delete)
+    compaction.py     summarise older messages near the context limit
+    resources.py      AGENTS.md / CLAUDE.md, skills, prompt templates
+    settings.py       layered settings
+    system_prompt.py  builds the system prompt
+    events.py         event types shared by every UI
+    messages.py       message helpers (repair after interrupts, token estimates)
+    dotenv.py         .env loader
+  tools/              read, write, edit, bash, grep, find, ls (+ truncation, path helpers)
+  modes/              REPL, full-screen TUI, web UI (web.py + web_assets/), print/JSON, slash commands
+tests/                pytest suite with a scripted fake model (no network, no API keys)
+examples/             sample settings.json, prompt template and skill
+```
+
+### Compared with Pi
+
+| Pi (TypeScript) | pipy (Python) |
+|---|---|
+| agent loop (`packages/agent`) | `core/agent.py`: LangGraph `StateGraph` |
+| tools `read, write, edit, bash, grep, find, ls` | `tools/*.py`: same names, argument schemas and limits |
+| system prompt, `AGENTS.md`, skills, prompt templates | `core/system_prompt.py`, `core/resources.py` |
+| JSONL session tree, compaction | `core/session.py`, `core/compaction.py` |
+| layered `settings.json` | `core/settings.py` |
+| interactive / print / JSON modes, slash commands | `modes/` (plus a web UI) |
+
+Not ported yet: extensions/plugins, MCP, OAuth `/login`, RPC mode, HTML export and `/share`,
+themes, images in `read`, project-trust prompts, message queues and `/tree` navigation (branching
+works through `/fork`). Session files use LangChain's message format, so they are not
+interchangeable with Pi's.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest                  # 74 tests, no network, Ollama or API keys needed
+ruff check src tests
+mypy src
+```
+
+Tests use `tests/fakes.py::ScriptedChatModel`, a fake model that returns scripted replies. Notes
+for contributors (and for coding agents working on pipy) are in [`AGENTS.md`](AGENTS.md).
+
+pipy grew out of **minipi**, an earlier experiment in this repository with a fixed tool router. Its
+code is in the git history.
+
+## License
+
+MIT, as declared in `pyproject.toml`. pipy is an independent port and is not affiliated with Pi or
+its authors.

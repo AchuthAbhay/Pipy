@@ -1,0 +1,15 @@
+{
+  "defaultProvider": "ollama",
+  "defaultModel": "qwen3:8b",
+  "contextWindow": 32768,
+  "defaultTools": ["+grep", "+find", "+ls"],
+  "maxTurns": 50,
+  "restrictToWorkspace": false,
+  "compaction": { "enabled": true, "reserveTokens": 16384, "keepRecentTokens": 20000 },
+  "providers": {
+    "ollama": { "baseUrl": "http://localhost:11434" },
+    "groq": { "apiKeyEnv": "GROQ_API_KEY" },
+    "lmstudio": { "baseUrl": "http://localhost:1234/v1" },
+    "my-server": { "baseUrl": "http://192.168.1.20:8000/v1", "apiKeyEnv": null, "local": true }
+  }
+}

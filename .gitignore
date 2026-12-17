@@ -1,14 +1,14 @@
-# Virtual environments
-.venv/
-venv/
-
-# Python bytecode and caches
 __pycache__/
 *.py[cod]
-*$py.class
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
 .pytest_cache/
-
-# Local environment variables and secrets
+.mypy_cache/
+.ruff_cache/
+.pipy/sessions/
 .env
 .env.*
 !.env.example
