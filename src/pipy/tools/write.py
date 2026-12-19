@@ -18,6 +18,8 @@ def write_file(ctx: ToolContext, path: str, content: str) -> str:
     target = resolve_path(path, ctx.cwd, restrict=ctx.restrict_to_workspace)
     if target.is_dir():
         raise ToolError(f"{display_path(target, ctx.cwd)} is a directory.")
+    if ctx.before_write:
+        ctx.before_write(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     existed = target.exists()
     with target.open("w", encoding="utf-8", newline="") as handle:

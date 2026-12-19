@@ -11,6 +11,7 @@ DNS-rebinding pages.
 
 from __future__ import annotations
 
+import gzip
 import hmac
 import json
 import secrets
@@ -32,12 +33,33 @@ from pipy.core.runtime import AgentSession
 from pipy.core.session import SessionManager, list_sessions
 from pipy.log import get_logger, log_exception
 from pipy.modes.commands import COMMANDS, run_command
+from pipy.modes.web_files import (
+    ConflictError,
+    FileApiError,
+    browse,
+    change_detail,
+    list_changes,
+    list_dir,
+    load_recent,
+    read_file,
+    remember_folder,
+    stat_files,
+    tracked_path,
+    write_file,
+)
 
 log = get_logger("web")
 
-ASSET = Path(__file__).with_name("web_assets") / "index.html"
+ASSETS = Path(__file__).with_name("web_assets")
+ASSET = ASSETS / "index.html"
+STATIC = {"app.js": "text/javascript; charset=utf-8", "codemirror.js": "text/javascript; charset=utf-8"}
 DEFAULT_PORT = 8765
-MAX_BODY = 1024 * 1024
+MAX_BODY = 8 * 1024 * 1024  # file saves from the editor
+CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'"
+)
 MODELS_TTL = 60.0
 
 
@@ -51,6 +73,22 @@ class WebApp:
         self.abort = threading.Event()
         self._models: tuple[float, dict[str, Any]] | None = None
         self.allowed_hosts: set[str] = set()
+        self._gzip_cache: dict[str, tuple[float, bytes]] = {}
+
+    @property
+    def root(self) -> Path:
+        return self.session.cwd
+
+    def static(self, name: str, gzipped: bool) -> bytes:
+        path = ASSETS / name
+        if not gzipped:
+            return path.read_bytes()
+        mtime = path.stat().st_mtime
+        cached = self._gzip_cache.get(name)
+        if cached is None or cached[0] != mtime:
+            cached = (mtime, gzip.compress(path.read_bytes(), 6))
+            self._gzip_cache[name] = cached
+        return cached[1]
 
     # ----- views ---------------------------------------------------------------
     def state(self) -> dict[str, Any]:
@@ -70,6 +108,9 @@ class WebApp:
         return {
             "version": __version__,
             "cwd": str(s.cwd),
+            "rootName": s.cwd.name or str(s.cwd),
+            "recent": load_recent(),
+            "changes": len(s.changes.pending()),
             "model": s.model_label,
             "provider": s.settings.provider,
             "modelId": s.settings.model,
@@ -152,6 +193,11 @@ class WebApp:
         raise ValueError(f"No session {session_id!r} for this folder.")
 
 
+def _q(query: dict[str, list[str]], name: str) -> str:
+    values = query.get(name)
+    return values[0] if values else ""
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = f"pipy/{__version__}"
     app: WebApp  # set on the subclass made in serve()
@@ -193,6 +239,11 @@ class Handler(BaseHTTPRequestHandler):
         supplied = self.headers.get("X-Pipy-Token", "")
         return self._host_ok() and hmac.compare_digest(supplied.encode(), self.app.token.encode())
 
+    def _drain(self) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        if 0 < length <= MAX_BODY:
+            self.rfile.read(length)
+
     def _body(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length") or 0)
         if length > MAX_BODY:
@@ -211,12 +262,16 @@ class Handler(BaseHTTPRequestHandler):
             if not self._host_ok():
                 self._error(HTTPStatus.FORBIDDEN, "Bad host")
                 return
-            csp = (
-                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; "
-                "frame-ancestors 'none'"
-            )
-            self._send(200, ASSET.read_bytes(), "text/html; charset=utf-8", {"Content-Security-Policy": csp})
+            self._send(200, ASSET.read_bytes(), "text/html; charset=utf-8", {"Content-Security-Policy": CSP})
+            return
+        if url.path.startswith("/assets/"):
+            name = url.path[len("/assets/"):]
+            if name not in STATIC or not self._host_ok():
+                self._error(HTTPStatus.NOT_FOUND, "Not found")
+                return
+            gzipped = "gzip" in self.headers.get("Accept-Encoding", "")
+            extra = {"Content-Encoding": "gzip", "Vary": "Accept-Encoding"} if gzipped else {}
+            self._send(200, self.app.static(name, gzipped), STATIC[name], extra)
             return
         if url.path == "/favicon.ico":
             self._send(204, b"", "image/x-icon")
@@ -240,8 +295,22 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(self.app.models(refresh="refresh" in query))
             elif url.path == "/api/providers":
                 self._json(self.app.providers())
+            elif url.path == "/api/fs/list":
+                self._json(list_dir(self.app.root, _q(query, "path")))
+            elif url.path == "/api/fs/read":
+                self._json(read_file(self.app.root, _q(query, "path")))
+            elif url.path == "/api/fs/stat":
+                self._json(stat_files(self.app.root, query.get("path", [])))
+            elif url.path == "/api/fs/browse":
+                self._json(browse(_q(query, "path")))
+            elif url.path == "/api/changes":
+                self._json(list_changes(self.app.session.changes, self.app.root))
+            elif url.path == "/api/changes/file":
+                self._json(change_detail(self.app.session.changes, self.app.root, _q(query, "path")))
             else:
                 self._error(HTTPStatus.NOT_FOUND, "Not found")
+        except FileApiError as error:
+            self._error(HTTPStatus.BAD_REQUEST, str(error))
         except Exception as error:  # noqa: BLE001
             log_exception(log, "GET %s failed: %s: %s", url.path, type(error).__name__, error)
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(error).__name__}: {error}")
@@ -251,6 +320,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if not self._authorised():
             log.warning("Refused %s: missing/wrong token or foreign Host %r", url.path, self.headers.get("Host"))
+            self._drain()  # read the unwanted body, or Windows may reset the connection before the reply
+            self.close_connection = True
             self._error(HTTPStatus.FORBIDDEN, "Missing or wrong token. Open the link pipy printed in the terminal.")
             return
         try:
@@ -265,6 +336,20 @@ class Handler(BaseHTTPRequestHandler):
             log.info("Stop requested from the browser")
             self.app.abort.set()
             self._json({"ok": True})
+            return
+        if url.path == "/api/fs/write":  # allowed while the agent works; mtime checks catch clashes
+            try:
+                saved = write_file(
+                    self.app.root, str(body.get("path", "")), str(body.get("content", "")),
+                    eol=str(body.get("eol") or "\n"), bom=bool(body.get("bom")),
+                    mtime=body.get("mtime"), force=bool(body.get("force")),
+                )
+                log.info("Saved %s from the editor", saved["path"])
+                self._json({"ok": True, **saved})
+            except ConflictError as error:
+                self._json({"error": str(error), "conflict": True}, HTTPStatus.CONFLICT)
+            except (FileApiError, OSError) as error:
+                self._error(HTTPStatus.BAD_REQUEST, str(error))
             return
         if self.app.run_lock.locked():
             self._error(HTTPStatus.CONFLICT, "The agent is busy. Stop it first.")
@@ -284,6 +369,19 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/session/open":
                 self.app.open_session(str(body.get("id", "")))
                 self._json({"ok": True, "state": self.app.state(), "history": self.app.history()})
+            elif url.path == "/api/workspace/open":
+                folder = Path(str(body.get("path", ""))).expanduser()
+                self.app.session.open_folder(folder)
+                remember_folder(self.app.root)
+                self._json({"ok": True, "state": self.app.state(), "history": []})
+            elif url.path in ("/api/changes/accept", "/api/changes/undo"):
+                tracker = self.app.session.changes
+                if url.path.endswith("accept") and body.get("all"):
+                    tracker.accept_all()
+                else:
+                    target = tracked_path(tracker, self.app.root, str(body.get("path", "")))
+                    tracker.accept(target) if url.path.endswith("accept") else tracker.undo(target)
+                self._json({"ok": True, "changes": list_changes(tracker, self.app.root)})
             elif url.path == "/api/session/delete":
                 was_current = self.app.session.delete_session(str(body.get("id", "")))
                 data: dict[str, Any] = {"ok": True, "wasCurrent": was_current, "state": self.app.state()}

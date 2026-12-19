@@ -10,7 +10,8 @@ callers get token deltas and tool progress while the graph runs.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+import re
+from collections.abc import Callable, Iterator, Sequence
 from typing import Annotated, Any, TypedDict
 
 from langchain_core.language_models import BaseChatModel
@@ -18,6 +19,7 @@ from langchain_core.messages import (
     AIMessage,
     AIMessageChunk,
     BaseMessage,
+    HumanMessage,
     SystemMessage,
     ToolMessage,
     message_chunk_to_message,
@@ -33,6 +35,7 @@ from pipy.core.events import (
     AgentEvent,
     AgentStart,
     AssistantMessage,
+    Notice,
     TextDelta,
     ToolEnd,
     ToolStart,
@@ -45,6 +48,17 @@ from pipy.tools.paths import ToolError
 log = get_logger("tools")
 
 MAX_TOOL_RESULT_CHARS = 100_000
+
+# Some providers reject a reply mid-stream when the model wrote a tool call with invalid JSON
+# arguments (Groq: "Failed to parse tool call arguments as JSON" / "tool_use_failed"). Sampling
+# again almost always works, so such replies are retried instead of ending the run.
+BAD_TOOL_CALL = re.compile(r"failed to parse tool call|tool_use_failed|failed to call a function", re.I)
+BAD_TOOL_CALL_RETRIES = 2
+BAD_TOOL_CALL_NUDGE = (
+    "Your last tool call was rejected because its arguments were not valid JSON. Call the tool again with "
+    "valid JSON arguments (escape quotes, backslashes and newlines in strings). For a large file, write it "
+    "in smaller parts or use edit."
+)
 
 
 class AgentState(TypedDict):
@@ -112,7 +126,24 @@ class Agent:
         write = get_stream_writer()
         turn = state.get("turns", 0) + 1
         write(TurnStart(turn))
-        request = [SystemMessage(content=self.system_prompt), *repair_tool_calls(state["messages"])]
+        request: list[BaseMessage] = [SystemMessage(content=self.system_prompt), *repair_tool_calls(state["messages"])]
+        for attempt in range(BAD_TOOL_CALL_RETRIES + 1):
+            try:
+                message = self._stream_reply(request, write)
+                break
+            except Exception as error:
+                if attempt == BAD_TOOL_CALL_RETRIES or not BAD_TOOL_CALL.search(str(error)):
+                    raise
+                log.warning("Model sent a malformed tool call (%s); retrying %d/%d", error, attempt + 1,
+                            BAD_TOOL_CALL_RETRIES)
+                write(Notice(f"The model sent a malformed tool call; retrying ({attempt + 1}/"
+                             f"{BAD_TOOL_CALL_RETRIES})…", level="warning"))
+                if attempt == 0:  # the nudge is only sent to the model, not saved in the session
+                    request = [*request, HumanMessage(content=BAD_TOOL_CALL_NUDGE)]
+        write(AssistantMessage(message))  # type: ignore[arg-type]
+        return {"messages": [message], "turns": turn}
+
+    def _stream_reply(self, request: list[BaseMessage], write: Callable[[Any], None]) -> BaseMessage:
         full: BaseMessage | None = None
         for chunk in self._bound.stream(request):
             delta = _chunk_text(chunk)
@@ -125,8 +156,7 @@ class Agent:
             message = message_chunk_to_message(full)  # type: ignore[assignment]
         else:
             message = full  # type: ignore[assignment]
-        write(AssistantMessage(message))  # type: ignore[arg-type]
-        return {"messages": [message], "turns": turn}
+        return message
 
     def _run_tools(self, state: AgentState) -> dict[str, Any]:
         write = get_stream_writer()

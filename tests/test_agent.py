@@ -85,3 +85,42 @@ def test_no_tools_plain_chat(workspace: Path) -> None:
     events = list(agent.stream([HumanMessage(content="hello")]))
     assert model.bound_tools == []
     assert [e.message.content for e in events if isinstance(e, AssistantMessage)] == ["hi there"]
+
+
+BAD_JSON = RuntimeError("Failed to parse tool call arguments as JSON")
+
+
+def test_malformed_tool_call_is_retried(workspace: Path) -> None:
+    from pipy.core.agent import BAD_TOOL_CALL_NUDGE
+    from pipy.core.events import Notice
+
+    model = ScriptedChatModel(responses=[BAD_JSON, tool_call("ls", {}), AIMessage(content="done")])
+    agent = make_agent(model, workspace)
+    events = list(agent.stream([HumanMessage(content="list")]))
+    notices = [e for e in events if isinstance(e, Notice)]
+    assert len(notices) == 1 and "retrying (1/2)" in notices[0].text
+    assert isinstance(events[-1], AgentEnd) and events[-1].reason == "stop"
+    assert any(isinstance(e, ToolEnd) and not e.is_error for e in events)
+    # The retry carried a nudge; the turn after the tool ran did not.
+    assert model.requests[1][-1].content == BAD_TOOL_CALL_NUDGE
+    assert all(m.content != BAD_TOOL_CALL_NUDGE for m in model.requests[2])
+
+
+def test_malformed_tool_call_gives_up_after_retries(workspace: Path) -> None:
+    import pytest
+
+    model = ScriptedChatModel(responses=[BAD_JSON, BAD_JSON, BAD_JSON, AIMessage(content="never")])
+    agent = make_agent(model, workspace)
+    with pytest.raises(RuntimeError, match="parse tool call"):
+        list(agent.stream([HumanMessage(content="list")]))
+    assert len(model.requests) == 3
+
+
+def test_other_errors_are_not_retried(workspace: Path) -> None:
+    import pytest
+
+    model = ScriptedChatModel(responses=[RuntimeError("401 invalid api key"), AIMessage(content="x")])
+    agent = Agent(model, [], "system")
+    with pytest.raises(RuntimeError, match="401"):
+        list(agent.stream([HumanMessage(content="hi")]))
+    assert len(model.requests) == 1

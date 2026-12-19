@@ -16,9 +16,12 @@ def tool_call(name: str, args: dict[str, Any], call_id: str = "call_1") -> AIMes
 
 
 class ScriptedChatModel(BaseChatModel):
-    """Returns queued responses in order and records every request it receives."""
+    """Returns queued responses in order and records every request it receives.
 
-    responses: list[AIMessage] = Field(default_factory=list)
+    A queued exception is raised instead, like a provider error.
+    """
+
+    responses: list[Any] = Field(default_factory=list)  # AIMessage, or an Exception to raise
     requests: list[list[BaseMessage]] = Field(default_factory=list)
     bound_tools: list[str] = Field(default_factory=list)
 
@@ -34,7 +37,10 @@ class ScriptedChatModel(BaseChatModel):
         self.requests.append(list(messages))
         if not self.responses:
             return AIMessage(content="(no more scripted responses)")
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
 
     def _generate(self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kwargs: Any) -> ChatResult:
         return ChatResult(generations=[ChatGeneration(message=self._next(messages))])

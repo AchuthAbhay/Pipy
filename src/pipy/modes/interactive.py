@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
+from pathlib import Path
 
-from rich.console import Console
+from rich.console import Console, Group
 from rich.live import Live
 from rich.markdown import Markdown
 from rich.panel import Panel
+from rich.status import Status
+from rich.style import Style
+from rich.table import Table
 from rich.text import Text
 
 from pipy import __version__
 from pipy.core.events import AgentEnd, AgentEvent, AssistantMessage, Notice, TextDelta, ToolEnd, ToolStart
 from pipy.core.runtime import AgentSession
+from pipy.modes import style as S
 from pipy.modes.commands import run_command
 from pipy.modes.render import describe_call, preview_result
 
@@ -21,41 +27,115 @@ try:  # Optional line editing / history on POSIX.
 except ImportError:  # pragma: no cover - Windows
     readline = None  # type: ignore[assignment]
 
+TOOL_COLOURS = {"bash": "#f5c542", "read": "#00d7ff", "edit": "#ff5fd7", "write": "#ff5fd7"}
 
-def _read_input(console: Console, prefill: str | None) -> str:
+
+def _short_path(path: Path) -> str:
+    try:
+        return "~/" + path.relative_to(Path.home()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _tokens(count: int) -> str:
+    return f"{count / 1000:.1f}k" if count >= 1000 else str(count)
+
+
+def _prompt_header(session: AgentSession) -> Text:
+    """``╭─ groq/openai/gpt-oss-120b · 1.2k / 32k ctx · ~/project``."""
+    line = Text("╭─ ", Style(color=S.FAINT))
+    line.append(session.model_label, Style(color=S.ACCENT))
+    try:
+        used = session.context_tokens()
+        line.append(f" · {_tokens(used)} / {_tokens(session.settings.context_window)} ctx", Style(color=S.DIM))
+    except Exception:  # noqa: BLE001 - the header must never break the prompt
+        pass
+    line.append(f" · {_short_path(session.cwd)}", Style(color=S.DIM))
+    return line
+
+
+def _read_input(console: Console, session: AgentSession, prefill: str | None) -> str:
     """Read one message; a trailing backslash continues on the next line."""
+    console.print()
+    console.print(_prompt_header(session), overflow="ellipsis", no_wrap=True)
     if prefill and readline is not None:
         readline.set_startup_hook(lambda: readline.insert_text(prefill))
     elif prefill:
         console.print(Text(f"(message to edit) {prefill}", style="dim"))
     try:
-        lines = [console.input("[bold green]> [/]")]
+        lines = [console.input(f"[{S.FAINT}]╰─[/][bold {S.PINK}]❯[/] ")]
     finally:
         if readline is not None:
             readline.set_startup_hook(None)
     while lines[-1].endswith("\\"):
         lines[-1] = lines[-1][:-1]
-        lines.append(console.input("[green]. [/]"))
+        lines.append(console.input(f"[{S.FAINT}]  ·[/] "))
     return "\n".join(lines).strip()
+
+
+def _tool_line(event: ToolStart) -> Text:
+    line = Text("● ", Style(color=TOOL_COLOURS.get(event.name, S.VIOLET)))
+    line.append(describe_call(event.name, event.args), Style(color="#e6e6ef", bold=True))
+    return line
+
+
+def _result_text(event: ToolEnd) -> Text:
+    body = preview_result(event) or "(no output)"
+    out = Text()
+    for i, line in enumerate(body.splitlines() or [""]):
+        colour = S.OFFLINE if event.is_error else S.DIM
+        if not event.is_error and event.name in ("edit", "write"):
+            if line.startswith("+") and not line.startswith("+++"):
+                colour = "#5fd787"
+            elif line.startswith("-") and not line.startswith("---"):
+                colour = "#ff5f87"
+            elif line.startswith("@@"):
+                colour = S.VIOLET
+        out.append(("  ⎿  " if i == 0 else "     "), Style(color=S.FAINT))
+        out.append(line + "\n", Style(color=colour))
+    out.rstrip()
+    return out
 
 
 def render_events(console: Console, events: Iterator[AgentEvent]) -> None:
     buffer = ""
     live: Live | None = None
+    status: Status | None = None
+    started = time.monotonic()
+    tools = 0
+
+    def thinking(label: str = "Thinking") -> None:
+        nonlocal status
+        if status is None and live is None:
+            status = console.status(Text(f"{label}…", Style(color=S.VIOLET)), spinner="dots", spinner_style=S.VIOLET)
+            status.start()
+
+    def stop_status() -> None:
+        nonlocal status
+        if status is not None:
+            status.stop()
+            status = None
 
     def stop_live() -> None:
         nonlocal live, buffer
         if live is not None:
             live.update(Markdown(buffer))
             live.stop()
+            if not console.is_terminal:  # Rich only ends the line itself on a real terminal
+                console.line()
             live = None
         buffer = ""
 
+    console.print()
+    thinking()
     try:
         for event in events:
             if isinstance(event, TextDelta):
+                stop_status()
                 buffer += event.text
                 if live is None:
+                    if tools:
+                        console.print()
                     live = Live(Markdown(buffer), console=console, refresh_per_second=12, transient=False)
                     live.start()
                 else:
@@ -63,55 +143,80 @@ def render_events(console: Console, events: Iterator[AgentEvent]) -> None:
             elif isinstance(event, AssistantMessage):
                 stop_live()
             elif isinstance(event, ToolStart):
+                stop_status()
                 stop_live()
-                console.print(Text(f"● {describe_call(event.name, event.args)}", style="bold cyan"))
+                tools += 1
+                console.print(_tool_line(event), overflow="ellipsis", no_wrap=True)
+                thinking(f"Running {event.name}")
             elif isinstance(event, ToolEnd):
-                style = "red" if event.is_error else "dim"
-                console.print(Text(preview_result(event), style=style), soft_wrap=False)
+                stop_status()
+                console.print(_result_text(event), soft_wrap=False, overflow="ellipsis")
+                thinking()
             elif isinstance(event, Notice):
-                console.print(Text(event.text, style="red" if event.level == "error" else "yellow"))
+                stop_status()
+                colour = S.OFFLINE if event.level == "error" else S.WAITING
+                console.print(Text(f"▲ {event.text}", Style(color=colour)))
             elif isinstance(event, AgentEnd):
+                stop_status()
                 stop_live()
                 if event.reason == "error":
-                    console.print(Text(f"Error: {event.error}", style="bold red"))
+                    console.print(Panel(Text(str(event.error)), title="Error", title_align="left",
+                                        border_style=S.OFFLINE, padding=(0, 1)))
                 elif event.reason == "aborted":
-                    console.print(Text("Interrupted.", style="yellow"))
+                    console.print(Text("■ Interrupted.", Style(color=S.WAITING)))
                 elif event.reason == "max_turns":
-                    console.print(Text("Stopped: reached the max turn limit.", style="yellow"))
+                    console.print(Text("■ Stopped: reached the max turn limit.", Style(color=S.WAITING)))
     except KeyboardInterrupt:
-        console.print(Text("Interrupted.", style="yellow"))
+        console.print(Text("■ Interrupted.", Style(color=S.WAITING)))
     finally:
+        stop_status()
         stop_live()
         close = getattr(events, "close", None)
         if close:
             close()
+    summary = f"✓ {time.monotonic() - started:.1f}s"
+    if tools:
+        summary += f" · {tools} tool call{'s' if tools != 1 else ''}"
+    console.print(Text(summary, Style(color=S.DIM)))
+
+
+def welcome(session: AgentSession, width: int) -> Group:
+    info = Table.grid(padding=(0, 2))
+    info.add_column(style=Style(color=S.DIM), no_wrap=True)
+    info.add_column()
+    info.add_row("model", Text(session.model_label, Style(color=S.ACCENT, bold=True)))
+    info.add_row("folder", _short_path(session.cwd))
+    info.add_row("tools", ", ".join(session.tool_names) or "none")
+    extras = []
+    if session.context_files:
+        extras.append(", ".join(f.path.name for f in session.context_files))
+    if session.skills:
+        extras.append(f"{len(session.skills)} skills")
+    if extras:
+        info.add_row("context", " · ".join(extras))
+    hints = S.key_hints([("/help", "commands"), ("/model", "switch model"), ("\\", "new line"),
+                         ("Ctrl+C", "interrupt"), ("/quit", "exit")])
+    if width >= S.banner_width() + 2:
+        title: Text = S.banner()
+    else:
+        title = S.gradient_text("PIPY")
+    version = Text(f"v{__version__} · a minimal coding agent", Style(color=S.DIM))
+    return Group(title, version, Text(""),
+                 Panel(Group(info, Text(""), hints), border_style=S.FAINT, padding=(0, 1)))
 
 
 def run_interactive(session: AgentSession, initial: list[str] | None = None) -> int:
     console = Console()
-    tools = ", ".join(session.tool_names) or "none"
-    extras = []
-    if session.context_files:
-        extras.append(f"context: {', '.join(f.path.name for f in session.context_files)}")
-    if session.skills:
-        extras.append(f"{len(session.skills)} skills")
-    console.print(
-        Panel(
-            f"[bold cyan]pipy {__version__}[/]  {session.model_label}\n"
-            f"cwd: {session.cwd}\ntools: {tools}" + ("\n" + " · ".join(extras) if extras else "")
-            + "\n[dim]/help for commands, Ctrl+C to interrupt, /quit to exit[/]",
-            border_style="cyan",
-        )
-    )
+    console.print(welcome(session, console.size.width))
     for text in initial or []:
         render_events(console, session.prompt(session.expand_input(text)))
 
     prefill: str | None = None
     while True:
         try:
-            line = _read_input(console, prefill)
+            line = _read_input(console, session, prefill)
         except (KeyboardInterrupt, EOFError):
-            console.print()
+            console.print(Text("\nBye.", Style(color=S.DIM)))
             return 0
         prefill = None
         if not line:
@@ -129,6 +234,6 @@ def run_interactive(session: AgentSession, initial: list[str] | None = None) -> 
         try:
             expanded = session.expand_input(line)
         except ValueError as error:
-            console.print(Text(str(error), style="red"))
+            console.print(Text(str(error), Style(color=S.OFFLINE)))
             continue
         render_events(console, session.prompt(expanded))

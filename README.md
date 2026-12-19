@@ -24,8 +24,11 @@ pipy ● $ python check_calc.py        ✓
 
 - **Seven tools**: `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, with Pi's argument names
   and output limits (2,000 lines / 50 KB per result).
-- **Four interfaces**: a terminal REPL, a full-screen terminal UI, a **web UI** in your browser, and
-  a print/JSON mode for scripts and pipes.
+- **A light editor in your browser**: file explorer, code editor with syntax highlighting, and
+  chat side by side. The agent's edits open as diffs you **accept or undo per change**, and you can
+  send selected code to the chat with `Ctrl+L`.
+- **Four interfaces**: the web editor, a terminal REPL, a full-screen terminal UI, and a
+  print/JSON mode for scripts and pipes.
 - **Any model**: local or cloud, chosen per run with `--model provider/model` or switched live with
   `/model`.
 - **Sessions**: every chat is saved, so you can continue, resume, fork, rename or delete it. Long
@@ -81,7 +84,8 @@ Give `run_pipy_web.bat` a folder to work somewhere else: `run_pipy_web.bat D:\my
 ## Using pipy
 
 ```bash
-pipy                                         # chat in the current folder
+pipy                                         # pick a provider and model, then chat here
+pipy --model groq/openai/gpt-oss-120b        # skip the picker and chat with this model
 pipy -p "summarise README.md"                # answer once and exit
 pipy @spec.md "implement this"               # attach files with @
 git diff | pipy -p "review this diff"        # piped input is attached too
@@ -91,6 +95,27 @@ pipy -r                                      # pick a session to resume
 pipy --ui tui                                # full-screen terminal UI
 pipy --tools read,grep,find,ls               # read-only agent
 ```
+
+### The start screen
+
+Run `pipy` in a terminal and you first get a launcher: a gradient **PIPY** banner and the list of
+providers, each marked ● ready (API key set, or local server running), ○ unavailable (with what's
+missing), ★ favorite and ↺ last used, along with the model you used last. Press Enter on a provider
+to see its live model list, and Enter again to start the chat.
+
+| Keys | |
+|---|---|
+| `↑ ↓` / `j k`, `1`…`0` | move, or open the 1st…10th item directly |
+| `Enter`, `Esc` | open / start the chat, go back |
+| `/` | search; in the model list you can also type any model id and press Enter |
+| `f`, `s`, `v` | favorite, sort (ready, name, favorites, local), show ready providers only |
+| `i`, `r`, `?`, `q` | endpoint and key details, check again, help, quit |
+
+The launcher is skipped when you pass a model, a message, `-c`/`-r`/`--session`, `--no-launcher`, or
+set `PIPY_NO_LAUNCHER=1`; `--launcher` forces it. Favorites and last choices are kept in
+`~/.pipy/agent/launcher.json`. The chat itself shows the model, context use and folder above the
+prompt, a spinner while the model thinks, coloured tool calls with red/green diffs for edits, and the
+time and tool count after each answer.
 
 Inside a chat, type `/help`. The commands:
 
@@ -104,21 +129,43 @@ Inside a chat, type `/help`. The commands:
 | `/reload`, `/quit` | reload AGENTS.md / skills / templates, exit |
 | `/skill:name`, `/template args` | run a skill or prompt template |
 
-## Web UI
+## Web editor
 
-`pipy --ui web` starts a local server and opens the UI in your browser:
+`pipy --ui web` starts a local server and opens a light, browser-based editor with the agent built in:
 
-- replies stream in as formatted markdown, with copy buttons on code blocks;
-- every tool call is a card: **red/green diffs** for edits, output for commands and file reads;
-- a **model picker** lists your Ollama models and the models of every cloud provider whose key is
-  set, each marked *local* or *cloud*;
-- a **sessions sidebar** to open, start or delete chats, a context meter, `/` completion, and
-  **Stop** (Esc).
+```text
+┌──────────────┬──────────────────────────────────┬─────────────────────┐
+│ Files  Chats │ calc.py ×  README.md ×           │ Chat                │
+│ ▾ src        │  4  def average(xs):             │ > fix the bug       │
+│   calc.py  M │  5 -    return sum/len + 1       │ ● read calc.py   ✓  │
+│ ▸ tests      │  5 +    return sum/len  [Accept] │ ● edit calc.py   ✓  │
+│              │                         [Reject] │ ● $ pytest       ✓  │
+│ CHANGES (1)  │                                  │                     │
+│ M calc.py ✓↺ │                                  │ [ Ask pipy…  ]      │
+└──────────────┴──────────────────────────────────┴─────────────────────┘
+```
+
+- **Open any folder** with the folder button (`Ctrl+O`): browse your drives, or pick a recent
+  folder. Chats, `AGENTS.md`, skills and tools switch to the new folder.
+- **File explorer and editor**: tabs, syntax highlighting for Python, JavaScript/TypeScript, HTML,
+  CSS, JSON, Markdown, C/C++, Java, Rust, Go, SQL, XML and YAML, find and replace (`Ctrl+F`), save
+  (`Ctrl+S`). Line endings and BOMs are preserved, and a file changed on disk since you opened it
+  is never silently overwritten.
+- **Review the agent's edits**: every file pipy changes with `write` or `edit` opens as a diff with
+  **Accept / Reject** on each change, plus *Accept all / Undo all*. The *Changes by pipy* list and
+  `M`/`A` markers in the explorer show what is still waiting for review. Undo restores the exact
+  original bytes, and deletes files the agent created. Changes made through `bash` are not tracked.
+- **Ask about code**: select code and press `Ctrl+L` (or the *Ask pipy* button). The selection is
+  attached to your next message with its file name and line numbers.
+- **Chat**: streamed markdown replies, a card for every tool call, a model picker listing your
+  Ollama models and every cloud provider whose key is set, chat history per folder (open, start,
+  delete), a context meter, `/` completion and **Stop** (`Esc`).
+- `Ctrl+J` hides the editor for a chat-only view, and you can drag the divider to resize the chat.
 
 It only listens on `127.0.0.1`, and every request needs the random token in the link pipy prints
-at start-up. That way other websites open in your browser cannot drive the agent. Options:
-`--port 8765`, `--no-browser`. Stop takes effect between steps, so a running shell command
-finishes first.
+at start-up. That way other websites open in your browser cannot drive the agent. The editor's
+file access is limited to the open folder (the agent's own tools are not). Options: `--port 8765`,
+`--no-browser`. Stop takes effect between steps, so a running shell command finishes first.
 
 ## Models and providers
 
@@ -241,8 +288,12 @@ src/pipy/
     events.py         event types shared by every UI
     messages.py       message helpers (repair after interrupts, token estimates)
     dotenv.py         .env loader
+    changes.py        originals of files the agent edits, for review / undo
   tools/              read, write, edit, bash, grep, find, ls (+ truncation, path helpers)
-  modes/              REPL, full-screen TUI, web UI (web.py + web_assets/), print/JSON, slash commands
+  modes/              launcher.py (start screen), REPL, full-screen TUI, print/JSON, slash commands,
+                      style.py (banner, colours), keys.py (key presses), and the web editor:
+                      web.py (server), web_files.py (files, folders, review), web_assets/ (page, app.js,
+                      bundled CodeMirror)
 tests/                pytest suite with a scripted fake model (no network, no API keys)
 examples/             sample settings.json, prompt template and skill
 ```
@@ -267,12 +318,16 @@ interchangeable with Pi's.
 
 ```bash
 pip install -e ".[dev]"
-pytest                  # 74 tests, no network, Ollama or API keys needed
+pytest                  # 96 tests, no network, Ollama or API keys needed
 ruff check src tests
 mypy src
 ```
 
-Tests use `tests/fakes.py::ScriptedChatModel`, a fake model that returns scripted replies. Notes
+Tests use `tests/fakes.py::ScriptedChatModel`, a fake model that returns scripted replies.
+
+The editor is [CodeMirror 6](https://codemirror.net/) (MIT), prebuilt into
+`src/pipy/modes/web_assets/codemirror.js` so pipy needs no Node.js. To update it or add languages,
+edit `scripts/build-codemirror/entry.js` and run `npm ci && npm run build` in that folder. Notes
 for contributors (and for coding agents working on pipy) are in [`AGENTS.md`](AGENTS.md).
 
 pipy grew out of **minipi**, an earlier experiment in this repository with a fixed tool router. Its

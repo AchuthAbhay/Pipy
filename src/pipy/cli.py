@@ -29,6 +29,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--ui", choices=["repl", "tui", "web"], default="repl", help="Interactive interface (default: repl)"
     )
+    parser.add_argument(
+        "--launcher", action=argparse.BooleanOptionalAction, default=None,
+        help="Show the provider/model picker at start (default: when no model or session is given)",
+    )
     parser.add_argument("--port", type=int, help="Port for --ui web (default: 8765, or a free one)")
     parser.add_argument("--no-browser", action="store_true", help="With --ui web, do not open a browser")
     parser.add_argument(
@@ -168,6 +172,18 @@ def _setup_logging(args: argparse.Namespace) -> Path | None:
         return None
 
 
+def _wants_launcher(args: argparse.Namespace) -> bool:
+    if args.launcher is not None:
+        return bool(args.launcher) and not (args.print or args.mode == "json" or args.ui == "web")
+    if args.print or args.mode == "json" or args.ui not in ("repl", "tui") or args.messages:
+        return False
+    if args.model or args.provider or args.continue_ or args.resume or args.session:
+        return False
+    if os.environ.get("PIPY_NO_LAUNCHER"):
+        return False
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
 def main(argv: list[str] | None = None) -> int:
     _make_output_unicode_safe()
     args = build_parser().parse_args(argv)
@@ -183,6 +199,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         settings = load_settings(cwd)
         apply_cli_overrides(settings, args)
+        if _wants_launcher(args):
+            from pipy.modes.launcher import run_launcher
+
+            choice = run_launcher(settings)
+            if choice is None:
+                return 0
+            settings.provider, settings.model = choice
         stdin_text = sys.stdin.read() if args.print and not sys.stdin.isatty() else None
         messages = build_initial_messages(args.messages, cwd, stdin_text)
         session = AgentSession(cwd, settings, open_session(args, cwd))

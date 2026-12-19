@@ -16,6 +16,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 
 from pipy.core.agent import Agent
+from pipy.core.changes import ChangeTracker
 from pipy.core.compaction import plan_compaction, should_compact, summarize
 from pipy.core.events import AgentEnd, AgentEvent, AssistantMessage, Notice, ToolEnd, ToolStart, TurnStart
 from pipy.core.messages import estimate_tokens
@@ -60,6 +61,7 @@ class AgentSession:
         self.context_files: list[ContextFile] = []
         self.skills: list[Skill] = []
         self.templates: dict[str, PromptTemplate] = {}
+        self.changes = ChangeTracker()
         self._restore_model_from_session()
         self.reload_resources()
 
@@ -89,6 +91,7 @@ class AgentSession:
             restrict_to_workspace=self.settings.restrict_to_workspace,
             shell_path=self.settings.shell_path,
             bash_timeout_default=self.settings.bash_timeout,
+            before_write=self.changes.before_write,
         )
         return create_tools(self.tool_names, ctx)
 
@@ -203,6 +206,11 @@ class AgentSession:
                 " (this request is larger than the provider's per-minute token limit; start a new session or"
                 " /compact to shrink the context, ask for less at once, or switch model with /model)"
             )
+        elif "failed to parse tool call" in text.lower() or "tool_use_failed" in text.lower():
+            text += (
+                " (the model kept writing tool calls with invalid JSON, even after retries; try again, ask for"
+                " smaller changes at once, or switch to a stronger model with /model)"
+            )
         elif "429" in text or "rate limit" in text.lower():
             text += " (the provider's rate limit was hit; wait a moment, or switch model with /model)"
         return text
@@ -244,6 +252,23 @@ class AgentSession:
         self.switch_session(
             SessionManager.create(self.cwd, persist=self.session.path is not None, root=self.session.root)
         )
+
+    def open_folder(self, folder: Path) -> None:
+        """Switch the working folder: tools, context files, skills and sessions follow it.
+
+        Starts a new session in the new folder. Settings (model, tools...) are kept as they are;
+        pending change reviews are kept too, since they hold absolute paths.
+        """
+        target = folder.expanduser().resolve()
+        if not target.is_dir():
+            raise ValueError(f"Not a folder: {folder}")
+        old = self.cwd
+        self.cwd = target
+        self.reload_resources()
+        self.switch_session(
+            SessionManager.create(target, persist=self.session.path is not None, root=self.session.root)
+        )
+        log.info("Opened folder %s (was %s)", target, old)
 
     def delete_session(self, session_id: str) -> bool:
         """Delete one saved session of this folder for good.

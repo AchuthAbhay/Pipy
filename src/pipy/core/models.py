@@ -144,6 +144,31 @@ def _list_one(settings: Settings, name: str, timeout: float) -> dict[str, Any]:
     return {"where": "local" if endpoint.local else "cloud", "models": ids}
 
 
+def list_provider_models(settings: Settings, name: str, timeout: float = 6.0) -> list[str]:
+    """Chat model ids offered by one provider. Raises (ModelConfigError, OSError, ...) when it can't tell."""
+    own = settings.providers.get(name) or {}
+    if name in ("openai", "anthropic"):
+        env = "OPENAI_API_KEY" if name == "openai" else "ANTHROPIC_API_KEY"
+        key = os.environ.get(env)
+        if not key:
+            raise ModelConfigError(f"{env} is not set")
+        if name == "anthropic":
+            base = own.get("base_url") or "https://api.anthropic.com"
+            headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+            data = _get_json(f"{base.rstrip('/')}/v1/models?limit=100", headers, timeout)
+        else:
+            base = own.get("base_url") or "https://api.openai.com/v1"
+            data = _get_json(f"{base.rstrip('/')}/models", {"Authorization": f"Bearer {key}"}, timeout)
+        return sorted(m["id"] for m in data.get("data", []) if not _NOT_CHAT.search(m.get("id", "")))
+    if name != "ollama":
+        endpoint = resolve_openai_compatible(settings, name)
+        if endpoint is None:
+            raise ModelConfigError(f"Unknown provider {name!r}")
+        if endpoint.api_key_env and not os.environ.get(endpoint.api_key_env):
+            raise ModelConfigError(f"{endpoint.api_key_env} is not set")
+    return list(_list_one(settings, name, timeout)["models"])
+
+
 def list_available_models(settings: Settings, timeout: float = 4.0) -> dict[str, dict[str, Any]]:
     """Ask every usable provider which models it offers.
 

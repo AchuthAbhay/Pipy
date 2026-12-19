@@ -97,6 +97,8 @@ def edit_file(ctx: ToolContext, path: str, edits: list[ReplaceEdit] | list[dict]
         raise ToolError("The edits produce no change.")
 
     output = updated.replace("\n", "\r\n") if crlf else updated
+    if ctx.before_write:
+        ctx.before_write(target)
     with target.open("w", encoding="utf-8", newline="") as handle:
         handle.write(("﻿" if bom else "") + output)
 
