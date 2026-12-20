@@ -188,6 +188,11 @@ kbd { font-family: var(--mono); font-size: 10.5px; border: 1px solid var(--line)
 @keyframes spin { to { transform: rotate(360deg); } }
 #trustbar { display: flex; align-items: center; gap: 10px; margin: 8px 12px 0; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 9px; background: var(--panel); font-size: 12.5px; color: var(--muted); }
 #trustbar[hidden] { display: none; }
+#sandboxbtn { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; background: none; cursor: pointer; }
+#sandboxbtn:hover { color: var(--text); }
+#sandboxbtn .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+#sandboxbtn.on { color: var(--add-t); border-color: var(--add-t); }
+#sandboxbtn.on .dot { background: var(--add-t); }
 #trustbar b { color: var(--warn); font-weight: 650; }
 #trustbar .tb-text { flex: 1; }
 #trustbar code { font-family: var(--mono); font-size: 12px; color: var(--text); }
@@ -275,6 +280,7 @@ dialog td.mono { font-size: 12px; color: var(--muted); word-break: break-all; }
     <span class="n" id="foldername">…</span><span style="color:var(--faint)">▾</span>
   </button>
   <div class="spacer"></div>
+  <button id="sandboxbtn" title="Where shell commands run"><span class="dot"></span><span id="sandboxtext">…</span></button>
   <button id="modelbtn" title="Change model"><span class="badge" id="mbadge"></span><span class="name" id="mname">…</span><span style="color:var(--faint)">▾</span></button>
   <div id="ctx" title="Estimated context used"><div class="bar"><i id="ctxbar"></i></div><span id="ctxt"></span></div>
   <button class="ibtn" id="layoutbtn" title="Show or hide the editor (Ctrl+J)">

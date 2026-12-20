@@ -32,7 +32,7 @@ class PipyApp(App[None]):
     def __init__(self, session: AgentSession) -> None:
         super().__init__()
         self.session = session
-        self.sub_title = f"{session.model_label} | {session.cwd}"
+        self.sub_title = f"{session.model_label} | {session.cwd}" + (" | sandbox" if session.sandbox else "")
         self._buffer = ""
         self._busy = False
         self._approval: ApprovalRequest | None = None

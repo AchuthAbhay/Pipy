@@ -26,6 +26,18 @@ class CompactionSettings:
 
 
 @dataclass
+class SandboxSettings:
+    """Run shell commands in a Docker container (see ``pipy.core.sandbox``)."""
+
+    enabled: bool = False
+    image: str = "python:3.12-slim"
+    # "none" (no network) or "bridge" (normal network access).
+    network: str = "none"
+    memory: str = "2g"
+    cpus: float = 2.0
+
+
+@dataclass
 class Settings:
     provider: str = "ollama"
     model: str = "mistral:latest"
@@ -41,6 +53,7 @@ class Settings:
     # Seconds before a shell command is stopped, unless the model asks for another limit. 0 = none.
     bash_timeout: float | None = 600
     compaction: CompactionSettings = field(default_factory=CompactionSettings)
+    sandbox: SandboxSettings = field(default_factory=SandboxSettings)
     append_system_prompt: str | None = None
     system_prompt: str | None = None
     # Per-provider endpoints: {"groq": {"base_url": ..., "api_key_env": ..., "local": bool}}.
@@ -123,6 +136,14 @@ def _merge(settings: Settings, data: dict[str, Any]) -> None:
             for ckey, cval in value.items():
                 if ckey in comp_valid:
                     setattr(settings.compaction, ckey, cval)
+        elif key == "sandbox":
+            if isinstance(value, bool):  # "sandbox": true
+                settings.sandbox.enabled = value
+            elif isinstance(value, dict):
+                sandbox_valid = {f.name for f in fields(SandboxSettings)}
+                for skey, sval in value.items():
+                    if skey in sandbox_valid:
+                        setattr(settings.sandbox, skey, sval)
         elif key == "providers" and isinstance(value, dict):
             for name, conf in value.items():
                 if isinstance(conf, dict):

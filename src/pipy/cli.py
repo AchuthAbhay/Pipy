@@ -17,6 +17,7 @@ from pipy.core import trust
 from pipy.core.dotenv import load_dotenv
 from pipy.core.models import PROVIDERS, ModelConfigError, parse_model_ref
 from pipy.core.runtime import AgentSession
+from pipy.core.sandbox import SandboxError
 from pipy.core.session import SessionManager, list_sessions
 from pipy.core.settings import Settings, apply_tool_selection, load_settings
 from pipy.log import get_logger, setup_logging
@@ -72,6 +73,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Use this folder's AGENTS.md, .pipy/settings.json, .env, skills and prompts for this run "
              "without asking (to trust it for good, answer the start-up question or use /trust)",
     )
+    parser.add_argument(
+        "--sandbox", action=argparse.BooleanOptionalAction, default=None,
+        help="Run shell commands in a Docker container that sees only this folder, with no network "
+             "(--no-sandbox: run them on this computer). Default: the sandbox setting, off",
+    )
     parser.add_argument("--max-turns", type=int, help="Maximum model turns per prompt")
     parser.add_argument("--version", action="version", version=f"pipy {__version__}")
     return parser
@@ -104,6 +110,8 @@ def apply_cli_overrides(settings: Settings, args: argparse.Namespace) -> None:
         settings.max_turns = args.max_turns
     if args.confirm:
         settings.confirm_commands = args.confirm
+    if getattr(args, "sandbox", None) is not None:
+        settings.sandbox.enabled = args.sandbox
 
 
 def build_initial_messages(raw: list[str], cwd: Path, stdin_text: str | None = None) -> list[str]:
@@ -260,11 +268,25 @@ def main(argv: list[str] | None = None) -> int:
                 args.model or settings.model, args.provider or settings.provider, settings
             )
         _ = session.model  # Fail fast on provider configuration errors.
-    except (ValueError, FileNotFoundError, ModelConfigError) as error:
+        if session.sandbox is not None:
+            # Start now, so a missing Docker stops pipy here instead of at the first command.
+            quiet = args.mode == "json"
+            if not quiet:
+                print(f"pipy: starting the {session.sandbox.describe()}...", file=sys.stderr)
+            session.sandbox.start(notify=None if quiet else lambda text: print(f"pipy: {text}", file=sys.stderr))
+            if session.sandbox.hidden and not quiet:
+                print(f"pipy: hidden from the sandbox: {', '.join(session.sandbox.hidden)}", file=sys.stderr)
+    except (ValueError, FileNotFoundError, ModelConfigError, SandboxError) as error:
         log.debug("Start-up failed", exc_info=True)
         print(f"pipy: {error}", file=sys.stderr)
         return 2
+    try:
+        return _run_mode(args, session, messages)
+    finally:
+        session.close()
 
+
+def _run_mode(args: argparse.Namespace, session: AgentSession, messages: list[str]) -> int:
     if args.print or args.mode == "json":
         if not messages:
             print("pipy: -p needs a message", file=sys.stderr)

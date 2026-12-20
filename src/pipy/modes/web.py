@@ -129,6 +129,12 @@ class WebApp:
             "contextFiles": [f.path.name for f in s.context_files],
             "trusted": s.trusted,
             "untrusted": [describe(path, s.cwd) for path in s.untrusted_files()],
+            "sandbox": None if s.sandbox is None else {
+                "image": s.sandbox.config.image,
+                "network": s.sandbox.config.network,
+                "running": s.sandbox.running,
+                "hidden": s.sandbox.hidden,
+            },
             "commands": unique,
             "templates": [{"name": name, "help": t.description} for name, t in sorted(s.templates.items())],
             "skills": [{"name": sk.name, "help": sk.description} for sk in s.skills],
@@ -389,6 +395,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "state": self.app.state(), "history": []})
             elif url.path == "/api/trust":
                 outcome = run_command(self.app.session, "/trust yes" if body.get("trust") else "/trust no")
+                self._json({"ok": True, "message": outcome.output if outcome else "", "state": self.app.state()})
+            elif url.path == "/api/sandbox":
+                outcome = run_command(self.app.session, "/sandbox on" if body.get("on") else "/sandbox off")
                 self._json({"ok": True, "message": outcome.output if outcome else "", "state": self.app.state()})
             elif url.path in ("/api/changes/accept", "/api/changes/undo"):
                 tracker = self.app.session.changes

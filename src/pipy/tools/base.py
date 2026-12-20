@@ -5,8 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from langchain_core.tools import BaseTool
+
+if TYPE_CHECKING:
+    from pipy.core.sandbox import DockerSandbox
 
 
 @dataclass(frozen=True)
@@ -20,6 +24,8 @@ class ToolContext:
     # Called with the target path just before ``write`` or ``edit`` changes a file, so the
     # runtime can keep the original for review/undo. Not called for changes made through bash.
     before_write: Callable[[Path], None] | None = None
+    # When set, ``bash`` runs commands in this Docker container instead of on the host.
+    sandbox: DockerSandbox | None = None
 
 
 @dataclass(frozen=True)

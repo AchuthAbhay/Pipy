@@ -166,6 +166,42 @@ def _trust(session: AgentSession, args: str) -> CommandOutcome:
                           "Check them, then use /trust yes to trust the folder.")
 
 
+@command("sandbox", "Show or change whether shell commands run in a Docker container: /sandbox on|off")
+def _sandbox(session: AgentSession, args: str) -> CommandOutcome:
+    from pipy.core.sandbox import SandboxError
+
+    choice = args.strip().lower()
+    if choice in ("on", "yes", "y"):
+        if session.sandbox is not None:
+            return CommandOutcome(f"The sandbox is already on: {session.sandbox.describe()}.")
+        try:
+            session.set_sandbox(True)
+        except SandboxError as error:
+            return CommandOutcome(f"The sandbox could not start, so it is still off: {error}")
+        described = session.sandbox.describe() if session.sandbox is not None else "Docker sandbox"
+        return CommandOutcome(f"Sandbox on: shell commands now run in a {described} "
+                              f"that sees only {session.cwd}.{_hidden_note(session)}\n"
+                              "(For this run of pipy; set \"sandbox\": true in settings.json to keep it.)")
+    if choice in ("off", "no", "n"):
+        if session.sandbox is None:
+            return CommandOutcome("The sandbox is already off.")
+        session.set_sandbox(False)
+        return CommandOutcome("Sandbox off: shell commands now run directly on this computer.")
+    if choice:
+        return CommandOutcome("Usage: /sandbox on|off")
+    if session.sandbox is None:
+        return CommandOutcome("Sandbox off: shell commands run directly on this computer. "
+                              "Use /sandbox on to run them in a Docker container.")
+    state = "running" if session.sandbox.running else "starts with the first command"
+    return CommandOutcome(f"Sandbox on ({state}): {session.sandbox.describe()}, project mounted at "
+                          f"/workspace.{_hidden_note(session)}")
+
+
+def _hidden_note(session: AgentSession) -> str:
+    hidden = session.sandbox.hidden if session.sandbox is not None else []
+    return f" Hidden from it: {', '.join(hidden)}." if hidden else ""
+
+
 @command("providers", "List model providers (local and cloud) and whether their API keys are set")
 def _providers(session: AgentSession, _: str) -> CommandOutcome:
     rows = provider_status(session.settings)

@@ -34,6 +34,8 @@ by side. The agent's edits open as diffs you can accept or reject change by chan
   always, or deny, in the terminal and in the browser.
 - **Folder trust**: a cloned repo's `AGENTS.md`, `.pipy/settings.json`, `.env`, skills and prompts
   are ignored until you trust the folder.
+- **Docker sandbox** (optional): shell commands run in a locked-down container that sees only the
+  project folder, with no network, no API keys and secret files hidden.
 - **Four interfaces**: the web editor, a terminal REPL, a full-screen terminal UI, and a
   print/JSON mode for scripts and pipes.
 - **Any model**: local or cloud, chosen per run with `--model provider/model` or switched live with
@@ -110,6 +112,7 @@ pipy -r                                      # pick a session to resume
 pipy --ui tui                                # full-screen terminal UI
 pipy --tools read,grep,find,ls               # read-only agent
 pipy --trust -p "run the tests"              # use this folder's AGENTS.md, .env... for this run
+pipy --sandbox                               # run shell commands in a Docker container
 ```
 
 ### The start screen
@@ -143,6 +146,7 @@ Inside a chat, type `/help`. The commands:
 | `/providers` | list providers, local or cloud, and whether their API keys are set |
 | `/confirm [risky\|all\|off\|reset]` | show or change when pipy asks before risky actions (see *Safety*) |
 | `/trust [yes\|no]` | show or change whether pipy uses this folder's project files (see *Safety*) |
+| `/sandbox [on\|off]` | show or change whether shell commands run in a Docker container (see *Safety*) |
 | `/new`, `/resume`, `/fork` | start, reopen or branch a session |
 | `/compact [focus]` | summarise older messages to free up context |
 | `/session`, `/name` | show session info, name the session |
@@ -238,6 +242,7 @@ Settings are merged in this order: built-in defaults, `~/.pipy/agent/settings.js
 | `restrictToWorkspace` | `false` | file tools refuse paths outside the folder (see *Safety*) |
 | `confirmCommands` | `"risky"` | ask before risky actions: `"risky"`, `"all"` (every shell command too) or `"off"` (see *Safety*) |
 | `bashTimeout` | `600` | seconds before a shell command is stopped, unless the model asks for another limit; `0` = none |
+| `sandbox` | `false` | run shell commands in Docker: `true`, or `{enabled, image: "python:3.12-slim", network: "none", memory: "2g", cpus: 2}`; `network` is `"none"` or `"bridge"` (see *Safety*) |
 | `compaction` | `{enabled, reserveTokens: 16384, keepRecentTokens: 20000}` | auto-compaction |
 | `systemPrompt` / `appendSystemPrompt` | none | replace or extend the system prompt |
 
@@ -277,7 +282,8 @@ prompts appear only as short previews.
 ## Safety
 
 pipy runs shell commands and edits files on your machine, with your permissions. It has three
-layers of guardrails. They protect against accidents and casual misuse; **they are not a sandbox.**
+layers of guardrails that are always on, and an optional Docker sandbox. The guardrails protect
+against accidents and casual misuse; **only the sandbox isolates commands from your computer.**
 
 **1. It asks before risky actions.** You can answer **yes** (once), **always** (this kind of action
 until pipy exits) or **no**. If you say no, nothing happens and the model is told not to work around
@@ -313,18 +319,41 @@ ignores the files and says so, and `--trust` uses them for one run.
 **3. Commands have a time limit.** A shell command is stopped after 10 minutes unless the model asks
 for another limit (`bashTimeout` in settings; `0` turns it off).
 
+**4. Optional: run commands in a Docker sandbox.** The checks above read a command before it runs,
+so they cannot see what a script or a test does once it runs. The sandbox handles that: with
+`--sandbox`, `"sandbox": true` in settings.json, `/sandbox on`, or the *Sandbox* button in the web
+UI, every `bash` command runs in a Docker container instead of on your computer:
+
+- it sees **only the project folder** (at `/workspace`); your home folder, `~/.ssh` and other
+  projects are not there;
+- **secret files in the project** (`.env`, `*.pem`, `.ssh/`...) look empty and cannot be written;
+- it gets **none of your environment variables**, so no API keys;
+- **no network** by default (`"network": "bridge"` turns it on, e.g. to `pip install`);
+- no Linux capabilities, no privilege escalation, and limits on memory, CPU and processes;
+- one container per session, so packages installed by one command are there for the next; it is
+  removed when pipy exits (and stops by itself after 12 hours if pipy is killed).
+
+If Docker is not running, pipy says so and runs no commands; it never falls back to your computer
+quietly. Settings are checked before they reach Docker, so a project's settings cannot add flags
+such as `--privileged`. The `read`, `write` and `edit` tools still work on your files directly,
+inside the project folder and with the checks above. The default image is `python:3.12-slim`; set
+`"image"` to any image with the tools your project needs.
+
 **What it does not protect against:**
 
-- A command can always hide what it does, for example inside a script file the agent wrote, or a
-  test that runs code. Shell redirections such as `echo > file.py` are not checked either.
+- Without the sandbox, a command can always hide what it does, for example inside a script file
+  the agent wrote, or a test that runs code. Shell redirections such as `echo > file.py` are not
+  checked either.
+- With the sandbox, commands can still change or delete files **in the project folder**, since it
+  is mounted read-write. Use git, and review the changes.
 - Prompt injection: text the model reads (a web page, a README, test output) can try to steer it.
   The checks above limit the damage, but only a careful model and your review stop it.
-- `restrictToWorkspace` only limits the file tools; **`bash` can still reach any path.** For an
-  agent that cannot change anything, use `--tools read,grep,find,ls`.
+- `restrictToWorkspace` only limits the file tools; without the sandbox, **`bash` can still reach
+  any path.** For an agent that cannot change anything, use `--tools read,grep,find,ls`.
 - With `--confirm off` nothing is checked.
 
-Run pipy in folders you trust, and review what it changes (the web UI shows every diff). For real
-isolation, run it inside a container or virtual machine.
+Run pipy in folders you trust, and review what it changes (the web UI shows every diff). Use the
+sandbox for code you did not write.
 
 ## How it works
 
@@ -359,6 +388,7 @@ src/pipy/
     changes.py        originals of files the agent edits, for review / undo
     approval.py       which actions are risky (commands, secret files, outside writes), and waiting for the answer
     trust.py          trusted folders, and the project files that need trust
+    sandbox.py        Docker sandbox for shell commands
   tools/              read, write, edit, bash, grep, find, ls (+ truncation, path helpers)
   modes/              launcher.py (start screen), REPL, full-screen TUI, print/JSON, slash commands,
                       style.py (banner, colours), keys.py (key presses), and the web editor:
@@ -388,7 +418,7 @@ interchangeable with Pi's.
 
 ```bash
 pip install -e ".[dev]"
-pytest                  # 209 tests, no network, Ollama or API keys needed
+pytest                  # 245 tests, no network, Ollama or API keys needed
 ruff check .
 mypy src                # also: mypy --platform win32 src, mypy --platform darwin src
 ```

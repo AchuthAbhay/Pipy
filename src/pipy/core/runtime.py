@@ -44,6 +44,7 @@ from pipy.core.resources import (
     parse_frontmatter,
     split_args,
 )
+from pipy.core.sandbox import DockerSandbox, SandboxConfig
 from pipy.core.session import SessionManager, list_sessions
 from pipy.core.settings import Settings
 from pipy.core.system_prompt import PromptInputs, build_system_prompt
@@ -82,6 +83,10 @@ class AgentSession:
         # Set by UIs that answer ApprovalRequest events. Without one (print / JSON mode), commands
         # that need approval are refused instead of waiting forever.
         self.can_ask = False
+        # Shell commands run in this container when the sandbox is on (started on first use).
+        self.sandbox: DockerSandbox | None = None
+        if settings.sandbox.enabled:
+            self.sandbox = self._new_sandbox()
         self._restore_model_from_session()
         self.reload_resources()
 
@@ -128,6 +133,30 @@ class AgentSession:
         self.reload_resources()
         return removed
 
+    # ----- sandbox ----------------------------------------------------------------
+    def _new_sandbox(self) -> DockerSandbox:
+        s = self.settings.sandbox
+        return DockerSandbox(self.cwd, SandboxConfig(image=s.image, network=s.network, memory=s.memory,
+                                                     cpus=s.cpus))
+
+    def set_sandbox(self, enabled: bool) -> None:
+        """Turn the Docker sandbox on or off for this run. Raises SandboxError if Docker is unusable."""
+        if enabled and self.sandbox is None:
+            sandbox = self._new_sandbox()
+            sandbox.start()
+            self.sandbox = sandbox
+        elif not enabled and self.sandbox is not None:
+            self.sandbox.stop()
+            self.sandbox = None
+        self.settings.sandbox.enabled = enabled
+        self._agent = None  # the bash tool's description changes
+        log.info("Sandbox %s", "on" if enabled else "off")
+
+    def close(self) -> None:
+        """Release what the session holds outside Python (the sandbox container)."""
+        if self.sandbox is not None:
+            self.sandbox.stop()
+
     def tool_definitions(self) -> list[ToolDefinition]:
         ctx = ToolContext(
             cwd=self.cwd,
@@ -135,6 +164,7 @@ class AgentSession:
             shell_path=self.settings.shell_path,
             bash_timeout_default=self.settings.bash_timeout or None,  # 0 means no limit
             before_write=self.changes.before_write,
+            sandbox=self.sandbox,
         )
         return create_tools(self.tool_names, ctx)
 
@@ -348,6 +378,9 @@ class AgentSession:
         old = self.cwd
         self.cwd = target
         self.trusted = trust.is_trusted(target)
+        if self.sandbox is not None:  # the container mounts the old folder; use a new one
+            self.sandbox.stop()
+            self.sandbox = self._new_sandbox()
         self.reload_resources()
         self.switch_session(
             SessionManager.create(target, persist=self.session.path is not None, root=self.session.root)

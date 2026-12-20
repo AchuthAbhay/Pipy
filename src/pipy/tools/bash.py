@@ -2,7 +2,8 @@
 
 stdout and stderr are combined. Output is tail-truncated to Pi's limits; when
 truncated, the full output is saved to a temp file whose path is reported.
-On Windows, Git Bash is used when found, otherwise ``cmd.exe``.
+On Windows, Git Bash is used when found, otherwise ``cmd.exe``. With a sandbox in the
+context, commands run in its Docker container instead (see ``pipy.core.sandbox``).
 """
 
 from __future__ import annotations
@@ -15,13 +16,18 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from pipy.core.sandbox import WORKDIR
 from pipy.tools.base import ToolContext, ToolDefinition
 from pipy.tools.paths import ToolError
 from pipy.tools.truncate import DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, format_size, truncate_tail
+
+if TYPE_CHECKING:
+    from pipy.core.sandbox import DockerSandbox
 
 WINDOWS_BASH_CANDIDATES = (
     r"C:\Program Files\Git\bin\bash.exe",
@@ -74,6 +80,19 @@ def run_bash(ctx: ToolContext, command: str, timeout: float | None = None) -> st
     if not command.strip():
         raise ToolError("Command must not be empty.")
     timeout = timeout if timeout and timeout > 0 else ctx.bash_timeout_default
+    if ctx.sandbox is not None:
+        from pipy.core.sandbox import SandboxError
+
+        try:
+            result = ctx.sandbox.exec(command, timeout, ctx.cwd)
+        except SandboxError as error:
+            raise ToolError(f"Sandbox: {error} The command did not run.") from error
+        return format_output(result.output, result.returncode, result.timed_out, result.elapsed, timeout)
+    raw, returncode, timed_out, elapsed = _run_on_host(ctx, command, timeout)
+    return format_output(raw, returncode, timed_out, elapsed, timeout)
+
+
+def _run_on_host(ctx: ToolContext, command: str, timeout: float | None) -> tuple[bytes, int, bool, float]:
     shell = find_shell(ctx.shell_path)
     popen_kwargs: dict = {
         "cwd": str(ctx.cwd),
@@ -98,8 +117,10 @@ def run_bash(ctx: ToolContext, command: str, timeout: float | None = None) -> st
     except BaseException:  # KeyboardInterrupt: never leave a child running.
         _kill_tree(process)
         raise
-    elapsed = time.monotonic() - started
+    return raw, process.returncode, timed_out, time.monotonic() - started
 
+
+def format_output(raw: bytes, returncode: int, timed_out: bool, elapsed: float, timeout: float | None) -> str:
     text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").rstrip("\n")
     result = truncate_tail(text)
     output = result.content or "(no output)"
@@ -116,9 +137,21 @@ def run_bash(ctx: ToolContext, command: str, timeout: float | None = None) -> st
         )
     if timed_out:
         output += f"\n\n[Command timed out after {timeout:g}s and was killed.]"
-    elif process.returncode != 0:
-        output += f"\n\n[Exit code {process.returncode}, {elapsed:.1f}s]"
+    elif returncode != 0:
+        output += f"\n\n[Exit code {returncode}, {elapsed:.1f}s]"
     return output
+
+
+def sandbox_note(sandbox: DockerSandbox) -> str:
+    network = ("Network access is off, so downloads and installs from the internet fail."
+               if sandbox.config.network == "none" else "Network access is on.")
+    return (
+        f" Commands run inside a Linux Docker container ({sandbox.config.image}), not on the user's "
+        f"computer. The project folder is mounted at {WORKDIR} and the working directory starts there; "
+        "files outside the project are not available, and secret files such as .env look empty. "
+        f"{network} Use {WORKDIR} paths in commands; the read, write and edit tools still take "
+        "normal project paths."
+    )
 
 
 def create_bash_tool(ctx: ToolContext) -> ToolDefinition:
@@ -131,6 +164,7 @@ def create_bash_tool(ctx: ToolContext) -> ToolDefinition:
             f"{DEFAULT_MAX_BYTES // 1024}KB (whichever is hit first). If truncated, full output is "
             "saved to a temp file. Optionally provide a timeout in seconds"
             + (f" (default {ctx.bash_timeout_default:g}s)." if ctx.bash_timeout_default else ".")
+            + (sandbox_note(ctx.sandbox) if ctx.sandbox is not None else "")
         ),
         args_schema=BashInput,
     )

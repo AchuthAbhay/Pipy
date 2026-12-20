@@ -292,8 +292,28 @@ function applyState(s) {
   if (!running) setStatus(s.modelError ? `⚠ ${s.modelError}` : `${s.tools.length} tools · ${s.session.saved ? "saved chat" : "not saved"}`, !!s.modelError);
   renderEmpty();
   renderTrust();
+  renderSandbox();
   if (folderChanged) loadTree();
 }
+function renderSandbox() {
+  const sb = state.sandbox, btn = $("sandboxbtn");
+  btn.classList.toggle("on", !!sb);
+  $("sandboxtext").textContent = sb ? "Sandbox" : "No sandbox";
+  btn.title = sb
+    ? `Shell commands run in a Docker container (${sb.image}, network ${sb.network === "none" ? "off" : "on"}) that sees only this folder` +
+      (sb.hidden.length ? `. Hidden from it: ${sb.hidden.join(", ")}` : "") + ". Click to turn it off."
+    : "Shell commands run directly on this computer. Click to run them in a Docker container instead.";
+}
+$("sandboxbtn").addEventListener("click", async () => {
+  const on = !state.sandbox;
+  if (!on && !confirm("Turn the sandbox off? Shell commands will then run directly on this computer.")) return;
+  if (on) toast("Starting the Docker sandbox…", 4000);
+  try {
+    const r = await api("/api/sandbox", { on });
+    applyState(r.state);
+    toast(r.message, 7000);
+  } catch (e) { toast(e.message); }
+});
 function renderTrust() {
   const files = state.untrusted || [];
   $("trustbar").hidden = !files.length;

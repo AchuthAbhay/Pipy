@@ -270,6 +270,8 @@ def welcome(session: AgentSession, width: int) -> Group:
     info.add_row("model", Text(session.model_label, Style(color=S.ACCENT, bold=True)))
     info.add_row("folder", _short_path(session.cwd))
     info.add_row("tools", ", ".join(session.tool_names) or "none")
+    if session.sandbox is not None:
+        info.add_row("sandbox", Text(session.sandbox.describe(), Style(color=S.READY)))
     extras = []
     if session.context_files:
         extras.append(", ".join(f.path.name for f in session.context_files))
