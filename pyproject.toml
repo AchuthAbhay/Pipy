@@ -1,14 +1,31 @@
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
 name = "pipy-agent"
 version = "0.1.0"
-description = "A Python port of the Pi coding agent, built on LangChain and LangGraph"
+description = "A small, hackable coding agent for your terminal and browser, for local and cloud models"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Achuth Abhay" }]
+keywords = ["ai", "agent", "coding-agent", "llm", "langchain", "langgraph", "ollama", "groq", "cli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "langchain-core>=1.0,<2",
     "langgraph>=1.0,<2",
@@ -24,11 +41,21 @@ tui = ["textual>=0.80"]
 all = ["pipy-agent[openai,anthropic,tui]"]
 dev = ["pipy-agent[all]", "pytest>=8", "ruff>=0.6", "mypy>=1.10"]
 
+[project.urls]
+Homepage = "https://github.com/AchuthAbhay/Pipy"
+Source = "https://github.com/AchuthAbhay/Pipy"
+Issues = "https://github.com/AchuthAbhay/Pipy/issues"
+Changelog = "https://github.com/AchuthAbhay/Pipy/releases"
+
 [project.scripts]
 pipy = "pipy.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pipy"]
+
+# Only these go into the source package: never .env, .venv or local files.
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "tests", "examples", "README.md", "LICENSE", "pyproject.toml", ".env.example"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

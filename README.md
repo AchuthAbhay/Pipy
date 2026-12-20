@@ -1,5 +1,6 @@
 # pipy
 
+[![PyPI](https://img.shields.io/pypi/v/pipy-agent)](https://pypi.org/project/pipy-agent/)
 [![CI](https://github.com/AchuthAbhay/Pipy/actions/workflows/ci.yml/badge.svg)](https://github.com/AchuthAbhay/Pipy/actions/workflows/ci.yml)
 
 **A small, hackable coding agent for your terminal and browser, written in Python.**
@@ -14,12 +15,12 @@ on [LangChain](https://python.langchain.com/) and [LangGraph](https://langchain-
 **In the terminal:** pick a provider and model, then chat with the agent and watch it read, edit
 and run code.
 
-![Demo: run pipy, pick Groq and a model on the start screen, then ask it to fix a bug. It reads todo.py, edits one line (shown as a red/green diff), runs pytest and explains the fix.](docs/images/demo.gif)
+![Demo: run pipy, pick Groq and a model on the start screen, then ask it to fix a bug. It reads todo.py, edits one line (shown as a red/green diff), runs pytest and explains the fix.](https://raw.githubusercontent.com/AchuthAbhay/Pipy/master/docs/images/demo.gif)
 
 **In the browser** (`pipy --ui web`): a light editor with a file explorer, code editor and chat side
 by side. The agent's edits open as diffs you can accept or reject change by change.
 
-![pipy's web editor: file tree on the left, todo.py open with two proposed changes and Accept/Reject buttons, chat with tool calls on the right](docs/images/web-ui.png)
+![pipy's web editor: file tree on the left, todo.py open with two proposed changes and Accept/Reject buttons, chat with tool calls on the right](https://raw.githubusercontent.com/AchuthAbhay/Pipy/master/docs/images/web-ui.png)
 
 ## Features
 
@@ -47,6 +48,12 @@ by side. The agent's edits open as diffs you can accept or reject change by chan
 You need **Python 3.11+**. For local models, install [Ollama](https://ollama.com).
 
 ```bash
+pip install "pipy-agent[all]"     # or: pipx install "pipy-agent[all]"
+```
+
+Or, to work on pipy itself, install it from a clone:
+
+```bash
 git clone https://github.com/AchuthAbhay/Pipy.git
 cd Pipy
 python -m venv .venv
@@ -67,8 +74,9 @@ pipy --model ollama/qwen3:8b
 [console.groq.com](https://console.groq.com), then
 
 ```bash
-cp .env.example .env            # Windows: copy .env.example .env
-# put your key in .env:  GROQ_API_KEY=gsk_...
+# put your key in a .env file:  GROQ_API_KEY=gsk_...
+#   ~/.pipy/agent/.env  for every project, or  .env  in the project folder
+#   (from a clone: cp .env.example .env)
 pipy --model groq/openai/gpt-oss-120b
 ```
 
@@ -106,7 +114,7 @@ providers, each marked ● ready (API key set, or local server running), ○ una
 missing), ★ favorite and ↺ last used, along with the model you used last. Press Enter on a provider
 to see its live model list, and Enter again to start the chat.
 
-![pipy's start screen: gradient PIPY banner above a list of providers with ready, unavailable, favorite and last-used markers](docs/images/terminal-start.png)
+![pipy's start screen: gradient PIPY banner above a list of providers with ready, unavailable, favorite and last-used markers](https://raw.githubusercontent.com/AchuthAbhay/Pipy/master/docs/images/terminal-start.png)
 
 | Keys | |
 |---|---|
@@ -211,7 +219,7 @@ or switch model.
 
 Settings are merged in this order: built-in defaults, `~/.pipy/agent/settings.json`,
 `./.pipy/settings.json`, environment variables, then command-line flags. See
-[`examples/settings.json`](examples/settings.json).
+[`examples/settings.json`](https://github.com/AchuthAbhay/Pipy/blob/master/examples/settings.json).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -234,8 +242,8 @@ Environment variables: `PIPY_PROVIDER`, `PIPY_MODEL`, `PIPY_BASE_URL`, `OLLAMA_H
 | What | Where |
 |---|---|
 | Rules for the agent | `AGENTS.md` or `CLAUDE.md` in the project (and its parent folders), plus `~/.pipy/agent/AGENTS.md` for every project |
-| Skills | `./.pipy/skills/<name>/SKILL.md` or `~/.pipy/agent/skills/` (see [`examples/skills`](examples/skills)) |
-| Prompt templates | `./.pipy/prompts/*.md` or `~/.pipy/agent/prompts/` (see [`examples/prompts`](examples/prompts)) |
+| Skills | `./.pipy/skills/<name>/SKILL.md` or `~/.pipy/agent/skills/` (see [`examples/skills`](https://github.com/AchuthAbhay/Pipy/tree/master/examples/skills)) |
+| Prompt templates | `./.pipy/prompts/*.md` or `~/.pipy/agent/prompts/` (see [`examples/prompts`](https://github.com/AchuthAbhay/Pipy/tree/master/examples/prompts)) |
 | Saved sessions | `~/.pipy/agent/sessions/` |
 
 ## Logs
@@ -344,7 +352,7 @@ ruff check .
 mypy src                # also: mypy --platform win32 src, mypy --platform darwin src
 ```
 
-GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push to
+GitHub Actions ([`.github/workflows/ci.yml`](https://github.com/AchuthAbhay/Pipy/blob/master/.github/workflows/ci.yml)) runs on every push to
 `master` and every pull request: ruff, mypy for the Linux, Windows and macOS code paths, a syntax
 check of the web UI script, the tests on Linux (Python 3.11, 3.12, 3.13), Windows and macOS, and a
 package build that installs the wheel and runs `pipy --version`.
@@ -354,12 +362,12 @@ Tests use `tests/fakes.py::ScriptedChatModel`, a fake model that returns scripte
 The editor is [CodeMirror 6](https://codemirror.net/) (MIT), prebuilt into
 `src/pipy/modes/web_assets/codemirror.js` so pipy needs no Node.js. To update it or add languages,
 edit `scripts/build-codemirror/entry.js` and run `npm ci && npm run build` in that folder. Notes
-for contributors (and for coding agents working on pipy) are in [`AGENTS.md`](AGENTS.md).
+for contributors (and for coding agents working on pipy) are in [`AGENTS.md`](https://github.com/AchuthAbhay/Pipy/blob/master/AGENTS.md).
 
 pipy grew out of **minipi**, an earlier experiment in this repository with a fixed tool router. Its
 code is in the git history.
 
 ## License
 
-MIT, as declared in `pyproject.toml`. pipy is an independent port and is not affiliated with Pi or
+MIT; see [`LICENSE`](https://github.com/AchuthAbhay/Pipy/blob/master/LICENSE). pipy is an independent port and is not affiliated with Pi or
 its authors.
