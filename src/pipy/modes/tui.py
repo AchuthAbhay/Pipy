@@ -13,7 +13,7 @@ try:
 except ImportError as error:  # pragma: no cover
     raise ImportError("The TUI needs Textual: pip install 'pipy-agent[tui]'") from error
 
-from pipy.core.events import AgentEnd, AssistantMessage, Notice, TextDelta, ToolEnd, ToolStart
+from pipy.core.events import AgentEnd, ApprovalRequest, AssistantMessage, Notice, TextDelta, ToolEnd, ToolStart
 from pipy.core.messages import text_of
 from pipy.core.runtime import AgentSession
 from pipy.modes.commands import run_command
@@ -35,6 +35,8 @@ class PipyApp(App[None]):
         self.sub_title = f"{session.model_label} | {session.cwd}"
         self._buffer = ""
         self._busy = False
+        self._approval: ApprovalRequest | None = None
+        session.can_ask = True
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -61,6 +63,9 @@ class PipyApp(App[None]):
         line = event.value.strip()
         prompt = self.query_one("#prompt", Input)
         prompt.value = ""
+        if self._approval is not None:
+            self._answer_approval(line.lower())
+            return
         if not line or self._busy:
             return
         outcome = run_command(self.session, line)
@@ -106,12 +111,37 @@ class PipyApp(App[None]):
             self.log_view.write(Text(f"● {describe_call(event.name, event.args)}", style="bold cyan"))
         elif isinstance(event, ToolEnd):
             self.log_view.write(Text(preview_result(event), style="red" if event.is_error else "dim"))
+        elif isinstance(event, ApprovalRequest):
+            self._ask_approval(event)
         elif isinstance(event, Notice):
             self.log_view.write(Text(event.text, style="yellow"))
         elif isinstance(event, AgentEnd) and event.reason != "stop":
             self.log_view.write(Text(f"[{event.reason}] {event.error or ''}", style="red"))
 
+    def _ask_approval(self, request: ApprovalRequest) -> None:
+        self._approval = request
+        self.log_view.write(Text(f"Allow this command? It {request.reason}:\n  {request.command}", style="bold yellow"))
+        prompt = self.query_one("#prompt", Input)
+        prompt.placeholder = f"y = yes once · a = always allow {request.rule!r} · n = no (default)"
+        prompt.disabled = False
+        prompt.focus()
+
+    def _answer_approval(self, answer: str) -> None:
+        request = self._approval
+        assert request is not None
+        decision = {"y": "yes", "yes": "yes", "a": "always", "always": "always"}.get(answer, "no")
+        self._approval = None
+        self.session.resolve_approval(request.id, decision)
+        allowed = decision != "no"
+        self.log_view.write(Text("Allowed" if allowed else "Denied", style="green" if allowed else "red"))
+        prompt = self.query_one("#prompt", Input)
+        prompt.placeholder = "Message pipy  |  /help for commands"
+        prompt.disabled = True
+
     def _finish(self) -> None:
+        if self._approval is not None:  # the run ended (stopped) while asking
+            self._approval = None
+            self.query_one("#prompt", Input).placeholder = "Message pipy  |  /help for commands"
         self._busy = False
         prompt = self.query_one("#prompt", Input)
         prompt.disabled = False

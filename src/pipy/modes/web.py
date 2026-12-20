@@ -68,6 +68,7 @@ class WebApp:
 
     def __init__(self, session: AgentSession, token: str) -> None:
         self.session = session
+        session.can_ask = True  # the page answers approval requests
         self.token = token
         self.run_lock = threading.Lock()
         self.abort = threading.Event()
@@ -335,7 +336,16 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/abort":
             log.info("Stop requested from the browser")
             self.app.abort.set()
+            self.app.session.approvals.cancel_all()  # a run waiting for approval must not block the stop
             self._json({"ok": True})
+            return
+        if url.path == "/api/approve":  # answered while the run is waiting, so allowed while busy
+            try:
+                ok = self.app.session.resolve_approval(str(body.get("id", "")), str(body.get("decision", "")))
+            except ValueError as error:
+                self._error(HTTPStatus.BAD_REQUEST, str(error))
+                return
+            self._json({"ok": ok})
             return
         if url.path == "/api/fs/write":  # allowed while the agent works; mtime checks catch clashes
             try:
@@ -495,5 +505,6 @@ def run_web(session: AgentSession, port: int | None = None, open_browser: bool =
         print("\nStopped.")
     finally:
         app.abort.set()
+        session.approvals.cancel_all()
         server.server_close()
     return 0

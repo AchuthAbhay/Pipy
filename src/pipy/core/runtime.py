@@ -16,9 +16,20 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 
 from pipy.core.agent import Agent
+from pipy.core.approval import MODES as CONFIRM_MODES
+from pipy.core.approval import Approvals, risky_reason
 from pipy.core.changes import ChangeTracker
 from pipy.core.compaction import plan_compaction, should_compact, summarize
-from pipy.core.events import AgentEnd, AgentEvent, AssistantMessage, Notice, ToolEnd, ToolStart, TurnStart
+from pipy.core.events import (
+    AgentEnd,
+    AgentEvent,
+    ApprovalRequest,
+    AssistantMessage,
+    Notice,
+    ToolEnd,
+    ToolStart,
+    TurnStart,
+)
 from pipy.core.messages import estimate_tokens
 from pipy.core.models import create_chat_model, parse_model_ref
 from pipy.core.resources import (
@@ -62,6 +73,10 @@ class AgentSession:
         self.skills: list[Skill] = []
         self.templates: dict[str, PromptTemplate] = {}
         self.changes = ChangeTracker()
+        self.approvals = Approvals()
+        # Set by UIs that answer ApprovalRequest events. Without one (print / JSON mode), commands
+        # that need approval are refused instead of waiting forever.
+        self.can_ask = False
         self._restore_model_from_session()
         self.reload_resources()
 
@@ -123,8 +138,50 @@ class AgentSession:
                 [t.tool for t in tools],
                 self.system_prompt(tools),
                 max_turns=self.settings.max_turns,
+                approve=self._approve,
             )
         return self._agent
+
+    # ----- approvals -----------------------------------------------------------
+    @property
+    def confirm_mode(self) -> str:
+        mode = (self.settings.confirm_commands or "risky").lower()
+        return mode if mode in CONFIRM_MODES else "risky"
+
+    def _approve(self, name: str, args: dict[str, Any], write: Callable[[Any], None]) -> str | None:
+        """Agent hook: ask the user before risky bash commands. Returns the denial text, if any."""
+        if name != "bash" or self.confirm_mode == "off":
+            return None
+        command = str(args.get("command", ""))
+        found = risky_reason(command)
+        if found is None and self.confirm_mode == "all":
+            found = ("bash", "runs a shell command (every command needs approval)")
+        if found is None:
+            return None
+        rule, reason = found
+        if self.approvals.is_allowed(rule):
+            log.info("Allowed for this session (%s): %s", rule, preview(command))
+            return None
+        if not self.can_ask:
+            log.warning("Refused without asking (%s, nobody can approve here): %s", rule, preview(command))
+            return (
+                f"Error: not run. This command {reason}, so it needs the user's approval, but nobody can approve "
+                "in this mode. Do not try to work around this; tell the user the command you wanted to run. "
+                "(The user can allow such commands with --confirm off.)"
+            )
+        ticket = self.approvals.open(rule)
+        log.info("Waiting for approval (%s): %s", rule, preview(command))
+        write(ApprovalRequest(ticket.id, name, command, reason, rule))
+        if self.approvals.wait(ticket) == "no":
+            return (
+                "Error: the user declined to run this command. Do not retry it or work around it; "
+                "explain what you wanted to do and ask the user how to continue."
+            )
+        return None
+
+    def resolve_approval(self, ticket_id: str, decision: str) -> bool:
+        """Answer an ApprovalRequest: "yes" (this once), "always" (this kind, until pipy exits) or "no"."""
+        return self.approvals.resolve(ticket_id, decision)
 
     def set_model(self, ref: str) -> None:
         provider, model = parse_model_ref(ref, self.settings.provider, self.settings)
@@ -191,6 +248,7 @@ class AgentSession:
             yield AgentEnd("error", message)
             return
         finally:
+            self.approvals.cancel_all()  # a stopped run must not leave a tool waiting
             if not finished and not stats.ended:
                 stats.end("stopped by the UI")
         yield from self._auto_compact()

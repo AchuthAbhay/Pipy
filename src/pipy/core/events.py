@@ -68,7 +68,21 @@ class Notice:
     type: str = field(default="notice", init=False)
 
 
-AgentEvent = AgentStart | TurnStart | TextDelta | AssistantMessage | ToolStart | ToolEnd | AgentEnd | Notice
+@dataclass
+class ApprovalRequest:
+    """A tool call is waiting for the user: answer with ``AgentSession.resolve_approval(id, decision)``."""
+
+    id: str
+    tool: str
+    command: str
+    reason: str
+    rule: str  # what "always" allows for the rest of the session, e.g. "git push"
+    type: str = field(default="approval", init=False)
+
+
+AgentEvent = (
+    AgentStart | TurnStart | TextDelta | AssistantMessage | ToolStart | ToolEnd | AgentEnd | Notice | ApprovalRequest
+)
 
 
 def event_to_json(event: AgentEvent) -> dict[str, Any]:

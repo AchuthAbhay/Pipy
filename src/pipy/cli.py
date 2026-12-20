@@ -61,6 +61,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-tools", action="store_true", help="Disable all built-in tools")
     parser.add_argument("--system-prompt", help="Replace the default system prompt (text or path to a file)")
     parser.add_argument("--append-system-prompt", help="Append text (or a file's contents) to the system prompt")
+    parser.add_argument(
+        "--confirm", choices=["risky", "all", "off"],
+        help="Ask before shell commands: risky ones (default: deleting, git push, sudo...), all, or off",
+    )
     parser.add_argument("--max-turns", type=int, help="Maximum model turns per prompt")
     parser.add_argument("--version", action="version", version=f"pipy {__version__}")
     return parser
@@ -91,6 +95,8 @@ def apply_cli_overrides(settings: Settings, args: argparse.Namespace) -> None:
         settings.append_system_prompt = _text_or_file(args.append_system_prompt)
     if args.max_turns:
         settings.max_turns = args.max_turns
+    if args.confirm:
+        settings.confirm_commands = args.confirm
 
 
 def build_initial_messages(raw: list[str], cwd: Path, stdin_text: str | None = None) -> list[str]:

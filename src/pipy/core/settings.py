@@ -35,6 +35,8 @@ class Settings:
     max_turns: int = 50
     default_tools: list[str] = field(default_factory=lambda: list(DEFAULT_TOOLS))
     restrict_to_workspace: bool = False
+    # Ask before bash commands: "risky" (deleting, git push, sudo...), "all", or "off".
+    confirm_commands: str = "risky"
     shell_path: str | None = None
     bash_timeout: float | None = None
     compaction: CompactionSettings = field(default_factory=CompactionSettings)
@@ -56,6 +58,7 @@ _ALIASES = {
     "maxTurns": "max_turns",
     "defaultTools": "default_tools",
     "restrictToWorkspace": "restrict_to_workspace",
+    "confirmCommands": "confirm_commands",
     "shellPath": "shell_path",
     "bashTimeout": "bash_timeout",
     "appendSystemPrompt": "append_system_prompt",

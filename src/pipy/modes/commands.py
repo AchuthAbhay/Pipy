@@ -110,6 +110,27 @@ def _model(session: AgentSession, arg: str) -> CommandOutcome:
     return CommandOutcome(f"Switched to {session.model_label}.")
 
 
+@command("confirm", "Ask before shell commands: /confirm risky|all|off, or /confirm reset")
+def _confirm(session: AgentSession, args: str) -> CommandOutcome:
+    choice = args.strip().lower()
+    if choice in ("risky", "all", "off"):
+        session.settings.confirm_commands = choice
+        return CommandOutcome(f"Confirm mode: {choice} (for this run of pipy; set confirmCommands in settings.json "
+                              "to keep it).")
+    if choice == "reset":
+        session.approvals.allowed.clear()
+        return CommandOutcome("Cleared the command kinds you allowed with 'always'.")
+    if choice:
+        return CommandOutcome("Usage: /confirm risky|all|off|reset")
+    explain = {
+        "risky": "asks before risky commands (deleting files, git push/reset/clean, sudo, kill, uninstall, publish...)",
+        "all": "asks before every shell command",
+        "off": "runs every command without asking",
+    }[session.confirm_mode]
+    allowed = ", ".join(sorted(session.approvals.allowed)) or "none"
+    return CommandOutcome(f"Confirm mode: {session.confirm_mode}: {explain}.\nAllowed with 'always': {allowed}")
+
+
 @command("providers", "List model providers (local and cloud) and whether their API keys are set")
 def _providers(session: AgentSession, _: str) -> CommandOutcome:
     rows = provider_status(session.settings)

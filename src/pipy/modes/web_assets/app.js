@@ -203,6 +203,40 @@ function addNotice(text, level) {
   d.className = "notice " + (level || ""); d.textContent = text;
   (turnEl || log).appendChild(d); scrollDown();
 }
+// A risky command waits for the user: Allow once / Always allow this kind / Deny.
+const approvals = new Set();
+function addApproval(ev) {
+  const box = document.createElement("div");
+  box.className = "approval";
+  box.innerHTML = '<div class="ap-title">Allow this command?</div><pre class="ap-cmd"></pre><div class="ap-why"></div>' +
+    '<div class="ap-btns"><button class="btn primary" data-d="yes">Allow once</button>' +
+    '<button class="btn" data-d="always"></button><button class="btn danger" data-d="no">Deny</button></div>';
+  box.querySelector(".ap-cmd").textContent = ev.command;
+  box.querySelector(".ap-why").textContent = `This command ${ev.reason}.`;
+  box.querySelector('[data-d="always"]').textContent = `Always allow “${ev.rule}”`;
+  box.querySelector('[data-d="always"]').title = "Allow this kind of command until pipy exits (/confirm reset undoes it)";
+  const btns = box.querySelector(".ap-btns");
+  const settle = (cls, text) => { approvals.delete(box); box.classList.add(cls); btns.textContent = text; };
+  box.expire = () => settle("denied", "Not answered: the run stopped, so the command did not run.");
+  const answer = async (decision) => {
+    btns.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+    try {
+      const r = await api("/api/approve", { id: ev.id, decision });
+      if (!r.ok) settle("denied", "This request is no longer waiting.");
+      else if (decision === "no") settle("denied", "Denied. The command did not run.");
+      else settle("allowed", decision === "always" ? `Allowed “${ev.rule}” until pipy exits.` : "Allowed once.");
+    } catch (e) {
+      btns.querySelectorAll("button").forEach((b) => { b.disabled = false; });
+      toast(e.message);
+    }
+  };
+  btns.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => answer(b.dataset.d)));
+  approvals.add(box);
+  ensureTurn().appendChild(box); scrollDown();
+  toast("pipy is waiting for your approval");
+}
+function expireApprovals() { [...approvals].forEach((box) => box.expire()); }
+
 function addError(text) {
   const d = document.createElement("div"); d.className = "errbox"; d.textContent = text;
   ensureTurn().appendChild(d); scrollDown();
@@ -339,9 +373,13 @@ function setRunning(on) {
   clearInterval(runTimer);
   if (on) {
     runStarted = Date.now();
-    const tick = () => setStatus(`Working… ${Math.round((Date.now() - runStarted) / 1000)}s`);
+    const tick = () => setStatus(approvals.size ? "Waiting for your approval…"
+      : `Working… ${Math.round((Date.now() - runStarted) / 1000)}s`, approvals.size > 0);
     tick(); runTimer = setInterval(tick, 1000);
-  } else if (state) applyState(state);
+  } else {
+    expireApprovals();
+    if (state) applyState(state);
+  }
 }
 async function stop() { if (running) { setStatus("Stopping after the current step…"); await api("/api/abort", {}).catch(() => {}); } }
 
@@ -358,8 +396,10 @@ function handleEvent(ev) {
       break;
     }
     case "notice": addNotice(ev.text, ev.level === "error" ? "error" : "warn"); break;
+    case "approval": addApproval(ev); break;
     case "agent_end":
       setText("", true);
+      expireApprovals();
       if (ev.reason === "error") addError(ev.error || "Something went wrong.");
       else if (ev.reason === "aborted") addNotice("Stopped.", "warn");
       else if (ev.reason === "max_turns") addNotice("Stopped: reached the turn limit (maxTurns). Send another message to continue.", "warn");

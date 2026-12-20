@@ -61,6 +61,11 @@ BAD_TOOL_CALL_NUDGE = (
 )
 
 
+# Called before each tool call with (tool name, args, event writer). Returns None to run the
+# tool, or the error text the model gets instead (e.g. "the user declined"). It may block.
+ApproveHook = Callable[[str, dict[str, Any], Callable[[Any], None]], str | None]
+
+
 class AgentState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
     turns: int
@@ -112,8 +117,10 @@ class Agent:
         system_prompt: str,
         *,
         max_turns: int = 50,
+        approve: ApproveHook | None = None,
     ) -> None:
         self.model = model
+        self.approve = approve
         self.tools = list(tools)
         self.system_prompt = system_prompt
         self.max_turns = max_turns
@@ -165,7 +172,11 @@ class Agent:
         for call in getattr(last, "tool_calls", []):
             call_id = call.get("id") or ""
             write(ToolStart(call_id, call["name"], call["args"]))
-            text, is_error = execute_tool(self._tools_by_name.get(call["name"]), call["name"], call["args"])
+            denial = self.approve(call["name"], call["args"], write) if self.approve else None
+            if denial is not None:
+                text, is_error = denial, True
+            else:
+                text, is_error = execute_tool(self._tools_by_name.get(call["name"]), call["name"], call["args"])
             result = ToolMessage(
                 content=text, tool_call_id=call_id, name=call["name"], status="error" if is_error else "success"
             )

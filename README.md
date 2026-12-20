@@ -9,16 +9,14 @@ OpenAI-compatible APIs), and you can switch between them in the middle of a conv
 It is a Python port of the core of [Pi](https://github.com/badlogic/pi-mono)'s coding agent, built
 on [LangChain](https://python.langchain.com/) and [LangGraph](https://langchain-ai.github.io/langgraph/).
 
-```text
-you  > `python check_calc.py` fails. Fix calc.py and rerun it.
-pipy ● $ python check_calc.py        ✓
-     ● read calc.py                  ✓
-     ● edit calc.py (2 changes)      ✓
-       - return sum(xs) / len(xs) + 1
-       + return sum(xs) / len(xs)
-     ● $ python check_calc.py        ✓  ALL OK
-     Fixed two bugs: `average` added 1 to the mean, and `maximum` returned the smallest item.
-```
+**In the terminal:** chat with the agent and watch it read, edit (with red/green diffs) and run code.
+
+![pipy in the terminal: it reads todo.py, fixes a bug with a one-line edit, runs pytest and explains the fix](docs/images/terminal-chat.png)
+
+**In the browser** (`pipy --ui web`): a light editor with a file explorer, code editor and chat side
+by side. The agent's edits open as diffs you can accept or reject change by change.
+
+![pipy's web editor: file tree on the left, todo.py open with two proposed changes and Accept/Reject buttons, chat with tool calls on the right](docs/images/web-ui.png)
 
 ## Features
 
@@ -27,6 +25,8 @@ pipy ● $ python check_calc.py        ✓
 - **A light editor in your browser**: file explorer, code editor with syntax highlighting, and
   chat side by side. The agent's edits open as diffs you **accept or undo per change**, and you can
   send selected code to the chat with `Ctrl+L`.
+- **Asks before risky commands** such as deleting files, `git push` or `sudo`: allow once, always,
+  or deny, in the terminal and in the browser.
 - **Four interfaces**: the web editor, a terminal REPL, a full-screen terminal UI, and a
   print/JSON mode for scripts and pipes.
 - **Any model**: local or cloud, chosen per run with `--model provider/model` or switched live with
@@ -103,6 +103,8 @@ providers, each marked ● ready (API key set, or local server running), ○ una
 missing), ★ favorite and ↺ last used, along with the model you used last. Press Enter on a provider
 to see its live model list, and Enter again to start the chat.
 
+![pipy's start screen: gradient PIPY banner above a list of providers with ready, unavailable, favorite and last-used markers](docs/images/terminal-start.png)
+
 | Keys | |
 |---|---|
 | `↑ ↓` / `j k`, `1`…`0` | move, or open the 1st…10th item directly |
@@ -123,6 +125,7 @@ Inside a chat, type `/help`. The commands:
 |---|---|
 | `/model [provider/]name` | show or switch the model, e.g. `/model groq/openai/gpt-oss-120b` |
 | `/providers` | list providers, local or cloud, and whether their API keys are set |
+| `/confirm [risky\|all\|off\|reset]` | show or change when pipy asks before shell commands (see *Safety*) |
 | `/new`, `/resume`, `/fork` | start, reopen or branch a session |
 | `/compact [focus]` | summarise older messages to free up context |
 | `/session`, `/name` | show session info, name the session |
@@ -216,6 +219,7 @@ Settings are merged in this order: built-in defaults, `~/.pipy/agent/settings.js
 | `defaultTools` | `["read","bash","edit","write"]` | plain names replace the list, `+x` / `-x` modify it |
 | `maxTurns` | `50` | model turns per prompt |
 | `restrictToWorkspace` | `false` | file tools refuse paths outside the folder (see *Safety*) |
+| `confirmCommands` | `"risky"` | ask before shell commands: `"risky"`, `"all"` or `"off"` (see *Safety*) |
 | `compaction` | `{enabled, reserveTokens: 16384, keepRecentTokens: 20000}` | auto-compaction |
 | `systemPrompt` / `appendSystemPrompt` | none | replace or extend the system prompt |
 
@@ -252,7 +256,20 @@ prompts appear only as short previews.
 
 pipy runs shell commands and edits files on your machine, with your permissions. Some points:
 
-- Run it in folders you trust, and review what it changes (the web UI shows every diff).
+- **pipy asks before risky shell commands**: deleting files (`rm`, `del`, `Remove-Item`), `git push`,
+  `git reset --hard`, `git clean`, `git checkout --`, deleting branches, rewriting history, `sudo`,
+  permission changes, killing programs, uninstalling, publishing (`npm publish`, `gh pr merge`...),
+  disk tools, shutdown, and running downloaded code (`curl ... | bash`). It also looks inside
+  `bash -c "..."`, `(...)` and `a && b`. You can answer **yes** (once), **always** (this kind of
+  command until pipy exits) or **no**. If you say no, the command does not run and the model is told
+  not to work around it. Stopping a run while it waits counts as no.
+- Choose how careful it is with `--confirm risky|all|off`, `"confirmCommands"` in settings.json, or
+  `/confirm` during a chat (`/confirm reset` forgets your "always" answers). With `-p` / JSON mode
+  nobody can answer, so commands that need approval are refused (use `--confirm off` in scripts you
+  trust).
+- The check is a guard against accidents, not a sandbox: a command can always hide what it does
+  (inside a script file, for example). Run pipy in folders you trust, and review what it changes
+  (the web UI shows every diff).
 - `restrictToWorkspace` only limits the file tools. **`bash` can still reach any path.** For an
   agent that cannot change anything, use `--tools read,grep,find,ls`.
 - A project's `.env` and `.pipy/settings.json` can change which model and endpoint pipy uses, so be
@@ -289,6 +306,7 @@ src/pipy/
     messages.py       message helpers (repair after interrupts, token estimates)
     dotenv.py         .env loader
     changes.py        originals of files the agent edits, for review / undo
+    approval.py       which shell commands are risky, and waiting for the user's answer
   tools/              read, write, edit, bash, grep, find, ls (+ truncation, path helpers)
   modes/              launcher.py (start screen), REPL, full-screen TUI, print/JSON, slash commands,
                       style.py (banner, colours), keys.py (key presses), and the web editor:
@@ -318,7 +336,7 @@ interchangeable with Pi's.
 
 ```bash
 pip install -e ".[dev]"
-pytest                  # 96 tests, no network, Ollama or API keys needed
+pytest                  # 138 tests, no network, Ollama or API keys needed
 ruff check src tests
 mypy src
 ```

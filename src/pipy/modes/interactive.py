@@ -16,7 +16,16 @@ from rich.table import Table
 from rich.text import Text
 
 from pipy import __version__
-from pipy.core.events import AgentEnd, AgentEvent, AssistantMessage, Notice, TextDelta, ToolEnd, ToolStart
+from pipy.core.events import (
+    AgentEnd,
+    AgentEvent,
+    ApprovalRequest,
+    AssistantMessage,
+    Notice,
+    TextDelta,
+    ToolEnd,
+    ToolStart,
+)
 from pipy.core.runtime import AgentSession
 from pipy.modes import style as S
 from pipy.modes.commands import run_command
@@ -97,7 +106,34 @@ def _result_text(event: ToolEnd) -> Text:
     return out
 
 
-def render_events(console: Console, events: Iterator[AgentEvent]) -> None:
+def ask_approval(console: Console, request: ApprovalRequest) -> str:
+    """Show a risky command and ask: returns "yes", "always" or "no" (the default)."""
+    body = Text()
+    body.append(request.command + "\n\n", Style(color="#e6e6ef", bold=True))
+    body.append("This command ", Style(color=S.DIM))
+    body.append(request.reason, Style(color=S.WAITING))
+    body.append(".", Style(color=S.DIM))
+    console.print(Panel(body, title="Allow this command?", title_align="left", border_style=S.WAITING,
+                        padding=(0, 1)))
+    hint = S.key_hints([("y", "yes, once"), ("a", f"always allow {request.rule!r} until pipy exits"),
+                        ("n", "no (default)")])
+    console.print(hint)
+    while True:
+        try:
+            answer = console.input(f"[{S.WAITING}]?[/] ").strip().lower()
+        except (KeyboardInterrupt, EOFError):
+            answer = "n"
+        decision = {"y": "yes", "yes": "yes", "a": "always", "always": "always", "": "no", "n": "no", "no": "no"}
+        if answer in decision:
+            result = decision[answer]
+            colour = S.OFFLINE if result == "no" else S.READY
+            label = {"yes": "Allowed once", "always": f"Allowed {request.rule!r} until pipy exits", "no": "Denied"}
+            console.print(Text(f"  {label[result]}", Style(color=colour)))
+            return result
+        console.print(Text("  Type y, a or n.", Style(color=S.DIM)))
+
+
+def render_events(console: Console, events: Iterator[AgentEvent], session: AgentSession | None = None) -> None:
     buffer = ""
     live: Live | None = None
     status: Status | None = None
@@ -152,6 +188,14 @@ def render_events(console: Console, events: Iterator[AgentEvent]) -> None:
                 stop_status()
                 console.print(_result_text(event), soft_wrap=False, overflow="ellipsis")
                 thinking()
+            elif isinstance(event, ApprovalRequest):
+                stop_status()
+                stop_live()
+                decision = ask_approval(console, event)
+                if session is not None:
+                    session.resolve_approval(event.id, decision)
+                if decision != "no":
+                    thinking(f"Running {event.tool}")
             elif isinstance(event, Notice):
                 stop_status()
                 colour = S.OFFLINE if event.level == "error" else S.WAITING
@@ -207,9 +251,10 @@ def welcome(session: AgentSession, width: int) -> Group:
 
 def run_interactive(session: AgentSession, initial: list[str] | None = None) -> int:
     console = Console()
+    session.can_ask = True
     console.print(welcome(session, console.size.width))
     for text in initial or []:
-        render_events(console, session.prompt(session.expand_input(text)))
+        render_events(console, session.prompt(session.expand_input(text)), session)
 
     prefill: str | None = None
     while True:
@@ -236,4 +281,4 @@ def run_interactive(session: AgentSession, initial: list[str] | None = None) -> 
         except ValueError as error:
             console.print(Text(str(error), Style(color=S.OFFLINE)))
             continue
-        render_events(console, session.prompt(expanded))
+        render_events(console, session.prompt(expanded), session)
