@@ -5,6 +5,9 @@ Locations follow Pi:
 - skills: ``~/.pipy/agent/skills``, ``~/.agents/skills``, ``.pipy/skills``, ``.agents/skills``
   (directories containing ``SKILL.md``, found recursively).
 - prompt templates: ``~/.pipy/agent/prompts/*.md`` and ``.pipy/prompts/*.md``.
+
+Project locations are only used when the folder is trusted (see :mod:`pipy.core.trust`); the
+loaders take ``project=False`` otherwise.
 """
 
 from __future__ import annotations
@@ -82,17 +85,25 @@ def _first_existing(directory: Path) -> Path | None:
     return None
 
 
-def load_context_files(cwd: Path) -> list[ContextFile]:
-    """Global file first, then from the filesystem root down to cwd (most specific last)."""
+def project_context_files(cwd: Path) -> list[Path]:
+    """Context files from the filesystem root down to cwd (most specific last), not the global one."""
+    global_file = _first_existing(agent_dir())
+    found: list[Path] = []
+    for directory in reversed([cwd, *cwd.parents]):
+        candidate = _first_existing(directory)
+        if candidate and candidate != global_file and candidate not in found:
+            found.append(candidate)
+    return found
+
+
+def load_context_files(cwd: Path, *, project: bool = True) -> list[ContextFile]:
+    """Global file first, then (if ``project``) the project's files from the root down to cwd."""
     found: list[Path] = []
     global_file = _first_existing(agent_dir())
     if global_file:
         found.append(global_file)
-    ancestors = [cwd, *cwd.parents]
-    for directory in reversed(ancestors):
-        candidate = _first_existing(directory)
-        if candidate and candidate not in found:
-            found.append(candidate)
+    if project:
+        found.extend(project_context_files(cwd))
     files = []
     for path in found:
         content = _read_text(path, MAX_CONTEXT_FILE_BYTES)
@@ -101,19 +112,23 @@ def load_context_files(cwd: Path) -> list[ContextFile]:
     return files
 
 
-def skill_dirs(cwd: Path) -> list[Path]:
-    return [
-        agent_dir() / "skills",
-        Path.home() / ".agents" / "skills",
-        project_dir(cwd) / "skills",
-        cwd / ".agents" / "skills",
-    ]
+def project_skill_dirs(cwd: Path) -> list[Path]:
+    return [project_dir(cwd) / "skills", cwd / ".agents" / "skills"]
 
 
-def load_skills(cwd: Path) -> list[Skill]:
+def project_prompt_dirs(cwd: Path) -> list[Path]:
+    return [project_dir(cwd) / "prompts"]
+
+
+def skill_dirs(cwd: Path, *, project: bool = True) -> list[Path]:
+    dirs = [agent_dir() / "skills", Path.home() / ".agents" / "skills"]
+    return dirs + project_skill_dirs(cwd) if project else dirs
+
+
+def load_skills(cwd: Path, *, project: bool = True) -> list[Skill]:
     """Later locations override earlier ones with the same name (project beats global)."""
     skills: dict[str, Skill] = {}
-    for root in skill_dirs(cwd):
+    for root in skill_dirs(cwd, project=project):
         if not root.is_dir():
             continue
         for skill_file in sorted(root.rglob("SKILL.md")):
@@ -135,9 +150,9 @@ def load_skills(cwd: Path) -> list[Skill]:
     return list(skills.values())
 
 
-def load_prompt_templates(cwd: Path) -> dict[str, PromptTemplate]:
+def load_prompt_templates(cwd: Path, *, project: bool = True) -> dict[str, PromptTemplate]:
     templates: dict[str, PromptTemplate] = {}
-    for root in (agent_dir() / "prompts", project_dir(cwd) / "prompts"):
+    for root in [agent_dir() / "prompts", *(project_prompt_dirs(cwd) if project else [])]:
         if not root.is_dir():
             continue
         for path in sorted(root.glob("*.md")):

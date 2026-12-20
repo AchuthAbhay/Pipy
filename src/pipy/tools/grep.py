@@ -8,6 +8,7 @@ import re
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from pipy.core.approval import is_secret_path
 from pipy.tools.base import ToolContext, ToolDefinition
 from pipy.tools.paths import ToolError, display_path, is_binary, resolve_path
 from pipy.tools.truncate import DEFAULT_MAX_BYTES, format_size, truncate_line
@@ -60,8 +61,14 @@ def grep_files(
     matches = 0
     notices: list[str] = []
 
+    skipped_secrets = 0
     for file in walk_files(root):
         rel = file.relative_to(base).as_posix()
+        if root.is_dir() and is_secret_path(rel):
+            # Searching a folder never prints .env files or keys; grep such a file by name to see it
+            # (which asks the user first).
+            skipped_secrets += 1
+            continue
         if glob and not (fnmatch.fnmatch(rel, glob) or fnmatch.fnmatch(file.name, glob)):
             continue
         try:
@@ -99,12 +106,15 @@ def grep_files(
             notices.append(f"{max_matches} match limit reached. Refine the pattern or raise limit")
             break
 
+    note = ""
+    if skipped_secrets:
+        note = f"\n\n[Skipped {skipped_secrets} file(s) that usually hold secrets, such as .env]"
     if not out:
-        return "No matches found."
+        return "No matches found." + note
     text = "\n".join(out)
     if notices:
         text += "\n\n[" + "; ".join(notices) + "]"
-    return text
+    return text + note
 
 
 def create_grep_tool(ctx: ToolContext) -> ToolDefinition:

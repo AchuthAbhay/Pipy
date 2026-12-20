@@ -120,7 +120,8 @@ class PipyApp(App[None]):
 
     def _ask_approval(self, request: ApprovalRequest) -> None:
         self._approval = request
-        self.log_view.write(Text(f"Allow this command? It {request.reason}:\n  {request.command}", style="bold yellow"))
+        explanation = request.explanation or f"This command {request.reason}."
+        self.log_view.write(Text(f"{request.title} {explanation}\n  {request.command}", style="bold yellow"))
         prompt = self.query_one("#prompt", Input)
         prompt.placeholder = f"y = yes once · a = always allow {request.rule!r} · n = no (default)"
         prompt.disabled = False

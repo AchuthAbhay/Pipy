@@ -110,7 +110,7 @@ def _model(session: AgentSession, arg: str) -> CommandOutcome:
     return CommandOutcome(f"Switched to {session.model_label}.")
 
 
-@command("confirm", "Ask before shell commands: /confirm risky|all|off, or /confirm reset")
+@command("confirm", "Ask before risky actions: /confirm risky|all|off, or /confirm reset")
 def _confirm(session: AgentSession, args: str) -> CommandOutcome:
     choice = args.strip().lower()
     if choice in ("risky", "all", "off"):
@@ -123,12 +123,47 @@ def _confirm(session: AgentSession, args: str) -> CommandOutcome:
     if choice:
         return CommandOutcome("Usage: /confirm risky|all|off|reset")
     explain = {
-        "risky": "asks before risky commands (deleting files, git push/reset/clean, sudo, kill, uninstall, publish...)",
-        "all": "asks before every shell command",
-        "off": "runs every command without asking",
+        "risky": "asks before risky commands (deleting files, git push/reset/clean, sudo, inline code, uploads, "
+                 "uninstall, publish...), touching secret files (.env, ~/.ssh...) and writing outside this folder",
+        "all": "asks before every shell command, and before secret files and writes outside this folder",
+        "off": "never asks",
     }[session.confirm_mode]
     allowed = ", ".join(sorted(session.approvals.allowed)) or "none"
     return CommandOutcome(f"Confirm mode: {session.confirm_mode}: {explain}.\nAllowed with 'always': {allowed}")
+
+
+@command("trust", "Show or change whether pipy uses this folder's AGENTS.md, settings, .env, skills: /trust yes|no")
+def _trust(session: AgentSession, args: str) -> CommandOutcome:
+    from pipy.core.trust import describe, project_files
+
+    choice = args.strip().lower()
+    files = project_files(session.cwd)
+    names = ", ".join(describe(p, session.cwd) for p in files) or "none"
+    if choice in ("yes", "y"):
+        if session.trusted:
+            return CommandOutcome("This folder is already trusted.")
+        restart = session.trust_folder()
+        text = f"Trusted {session.cwd}. Now using: {names}."
+        if restart:
+            text += (f"\n{', '.join(describe(p, session.cwd) for p in restart)} take effect the next time "
+                     "pipy starts here.")
+        return CommandOutcome(text)
+    if choice in ("no", "n"):
+        removed = session.forget_trust()
+        if session.trusted:
+            return CommandOutcome("A parent folder is trusted, so this folder still is. Run /trust no there.")
+        if not removed:
+            return CommandOutcome("This folder was not trusted.")
+        return CommandOutcome("No longer trusted: AGENTS.md, skills and prompts are ignored from now on, and "
+                              ".pipy/settings.json and .env from the next start.")
+    if choice:
+        return CommandOutcome("Usage: /trust yes|no")
+    if session.trusted:
+        return CommandOutcome(f"This folder is trusted. Project files in use: {names}.\nStop with /trust no.")
+    if not files:
+        return CommandOutcome("This folder is not trusted, but it has no project files, so nothing is ignored.")
+    return CommandOutcome(f"This folder is not trusted, so pipy ignores: {names}.\n"
+                          "Check them, then use /trust yes to trust the folder.")
 
 
 @command("providers", "List model providers (local and cloud) and whether their API keys are set")

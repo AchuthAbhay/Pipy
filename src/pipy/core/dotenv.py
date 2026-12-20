@@ -3,7 +3,7 @@
 Files read, highest priority first:
 
 1. variables already set in the environment (never overwritten);
-2. ``<cwd>/.env``;
+2. ``<cwd>/.env``, only if the folder is trusted (see :mod:`pipy.core.trust`);
 3. ``~/.pipy/agent/.env`` (global, for keys used in every project).
 
 Supported syntax: ``KEY=value``, ``export KEY=value``, ``#`` comments, blank lines, single or
@@ -43,18 +43,18 @@ def parse_dotenv(text: str) -> dict[str, str]:
     return values
 
 
-def dotenv_paths(cwd: Path) -> list[Path]:
+def dotenv_paths(cwd: Path, *, project: bool = True) -> list[Path]:
     """Highest priority first."""
-    return [cwd / ".env", agent_dir() / ".env"]
+    return [cwd / ".env", agent_dir() / ".env"] if project else [agent_dir() / ".env"]
 
 
-def load_dotenv(cwd: Path) -> list[Path]:
+def load_dotenv(cwd: Path, *, project: bool = True) -> list[Path]:
     """Load ``.env`` files into ``os.environ`` without overriding existing variables.
 
-    Returns the files that were read.
+    ``project=False`` skips ``<cwd>/.env`` (an untrusted folder). Returns the files that were read.
     """
     loaded: list[Path] = []
-    for path in dotenv_paths(cwd):
+    for path in dotenv_paths(cwd, project=project):
         if not path.is_file():
             continue
         try:

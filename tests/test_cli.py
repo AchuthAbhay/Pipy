@@ -17,8 +17,8 @@ def fake_model(monkeypatch: pytest.MonkeyPatch, workspace: Path) -> ScriptedChat
     model = ScriptedChatModel()
     original_init = runtime.AgentSession.__init__
 
-    def init(self, cwd, settings, session, *, model_factory=None):  # type: ignore[no-untyped-def]
-        original_init(self, cwd, settings, session, model_factory=lambda _: model)
+    def init(self, cwd, settings, session, *, model_factory=None, trusted=None):  # type: ignore[no-untyped-def]
+        original_init(self, cwd, settings, session, model_factory=lambda _: model, trusted=trusted)
 
     monkeypatch.setattr(runtime.AgentSession, "__init__", init)
     monkeypatch.setattr("sys.stdin", io.StringIO(""))

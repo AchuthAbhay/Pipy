@@ -31,6 +31,7 @@ from pipy.core.messages import from_dict, text_of
 from pipy.core.models import list_available_models, provider_status
 from pipy.core.runtime import AgentSession
 from pipy.core.session import SessionManager, list_sessions
+from pipy.core.trust import describe
 from pipy.log import get_logger, log_exception
 from pipy.modes.commands import COMMANDS, run_command
 from pipy.modes.web_files import (
@@ -126,6 +127,8 @@ class WebApp:
                 "saved": s.session.path is not None,
             },
             "contextFiles": [f.path.name for f in s.context_files],
+            "trusted": s.trusted,
+            "untrusted": [describe(path, s.cwd) for path in s.untrusted_files()],
             "commands": unique,
             "templates": [{"name": name, "help": t.description} for name, t in sorted(s.templates.items())],
             "skills": [{"name": sk.name, "help": sk.description} for sk in s.skills],
@@ -384,6 +387,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.app.session.open_folder(folder)
                 remember_folder(self.app.root)
                 self._json({"ok": True, "state": self.app.state(), "history": []})
+            elif url.path == "/api/trust":
+                outcome = run_command(self.app.session, "/trust yes" if body.get("trust") else "/trust no")
+                self._json({"ok": True, "message": outcome.output if outcome else "", "state": self.app.state()})
             elif url.path in ("/api/changes/accept", "/api/changes/undo"):
                 tracker = self.app.session.changes
                 if url.path.endswith("accept") and body.get("all"):

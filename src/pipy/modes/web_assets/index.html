@@ -186,6 +186,11 @@ kbd { font-family: var(--mono); font-size: 10.5px; border: 1px solid var(--line)
 .diff .gap { color: var(--faint); font-size: 11px; padding: 3px 12px; }
 .spin { width: 11px; height: 11px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
+#trustbar { display: flex; align-items: center; gap: 10px; margin: 8px 12px 0; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 9px; background: var(--panel); font-size: 12.5px; color: var(--muted); }
+#trustbar[hidden] { display: none; }
+#trustbar b { color: var(--warn); font-weight: 650; }
+#trustbar .tb-text { flex: 1; }
+#trustbar code { font-family: var(--mono); font-size: 12px; color: var(--text); }
 .approval { border: 1px solid var(--warn); border-radius: 9px; background: var(--panel); margin: 0 0 10px; padding: 10px 12px; }
 .approval .ap-title { font-weight: 650; color: var(--warn); margin-bottom: 6px; }
 .approval .ap-cmd { font-family: var(--mono); font-size: 12.5px; background: var(--code-bg); border-radius: 6px; padding: 7px 9px; margin: 0 0 6px; white-space: pre-wrap; word-break: break-word; }
@@ -343,6 +348,11 @@ dialog td.mono { font-size: 12px; color: var(--muted); word-break: break-all; }
       <button class="ibtn" id="newchat" title="New chat (Ctrl+Shift+O)">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg> New chat
       </button>
+    </div>
+    <div id="trustbar" hidden>
+      <div class="tb-text"><b>This folder isn't trusted.</b> pipy ignores its <span id="trustfiles"></span>.
+        Trust it only if you wrote or checked these files.</div>
+      <button class="btn" id="trustbtn" title="Use this folder's instructions, settings, .env, skills and prompts from now on">Trust folder</button>
     </div>
     <div id="scroll"><div id="empty"></div><div id="log"></div></div>
     <div id="composer">

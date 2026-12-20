@@ -13,6 +13,7 @@ from pathlib import Path
 
 from pipy import __version__
 from pipy.config import ALL_TOOLS
+from pipy.core import trust
 from pipy.core.dotenv import load_dotenv
 from pipy.core.models import PROVIDERS, ModelConfigError, parse_model_ref
 from pipy.core.runtime import AgentSession
@@ -63,7 +64,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--append-system-prompt", help="Append text (or a file's contents) to the system prompt")
     parser.add_argument(
         "--confirm", choices=["risky", "all", "off"],
-        help="Ask before shell commands: risky ones (default: deleting, git push, sudo...), all, or off",
+        help="Ask before risky actions (default: deleting, git push, uploads, secret files...), "
+             "before every shell command (all), or never (off)",
+    )
+    parser.add_argument(
+        "--trust", action="store_true",
+        help="Use this folder's AGENTS.md, .pipy/settings.json, .env, skills and prompts for this run "
+             "without asking (to trust it for good, answer the start-up question or use /trust)",
     )
     parser.add_argument("--max-turns", type=int, help="Maximum model turns per prompt")
     parser.add_argument("--version", action="version", version=f"pipy {__version__}")
@@ -190,11 +197,37 @@ def _wants_launcher(args: argparse.Namespace) -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
+def _can_ask_trust(args: argparse.Namespace) -> bool:
+    if args.print or args.mode == "json":
+        return False
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _decide_trust(args: argparse.Namespace, cwd: Path) -> tuple[bool, list[Path]]:
+    """Whether to use this folder's project files, and the files ignored if not."""
+    if args.trust or trust.is_trusted(cwd):
+        return True, []
+    files = trust.project_files(cwd)
+    if not files:
+        return False, []
+    if _can_ask_trust(args):
+        from pipy.modes.interactive import ask_trust
+
+        answer = ask_trust(cwd, files)
+        if answer == "always":
+            trust.trust(cwd)
+        if answer in ("always", "once"):
+            return True, []
+    return False, files
+
+
 def main(argv: list[str] | None = None) -> int:
     _make_output_unicode_safe()
     args = build_parser().parse_args(argv)
     cwd = Path.cwd().resolve()
-    dotenv_files = load_dotenv(cwd)  # API keys from .env; real environment variables win
+    trusted, ignored = _decide_trust(args, cwd)
+    # API keys from .env (the project's only in a trusted folder); real environment variables win.
+    dotenv_files = load_dotenv(cwd, project=trusted)
     log_file = _setup_logging(args)
     log = get_logger("cli")
     log.debug("pipy %s started in %s with %s", __version__, cwd, sys.argv[1:])
@@ -202,8 +235,14 @@ def main(argv: list[str] | None = None) -> int:
         log.info("Log file: %s", log_file)
     if dotenv_files:
         log.info("Loaded .env: %s", ", ".join(str(p) for p in dotenv_files))
+    if ignored:
+        names = ", ".join(trust.describe(p, cwd) for p in ignored)
+        log.info("This folder is not trusted, so pipy ignores: %s", names)
+        if not _can_ask_trust(args):
+            print(f"pipy: this folder is not trusted, so these files are ignored: {names}. "
+                  "Use --trust to use them for this run.", file=sys.stderr)
     try:
-        settings = load_settings(cwd)
+        settings = load_settings(cwd, project=trusted)
         apply_cli_overrides(settings, args)
         if _wants_launcher(args):
             from pipy.modes.launcher import run_launcher
@@ -214,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
             settings.provider, settings.model = choice
         stdin_text = sys.stdin.read() if args.print and not sys.stdin.isatty() else None
         messages = build_initial_messages(args.messages, cwd, stdin_text)
-        session = AgentSession(cwd, settings, open_session(args, cwd))
+        session = AgentSession(cwd, settings, open_session(args, cwd), trusted=trusted)
         if args.model or args.provider:
             # CLI choice wins over the model stored in a resumed session.
             settings.provider, settings.model = parse_model_ref(

@@ -203,27 +203,29 @@ function addNotice(text, level) {
   d.className = "notice " + (level || ""); d.textContent = text;
   (turnEl || log).appendChild(d); scrollDown();
 }
-// A risky command waits for the user: Allow once / Always allow this kind / Deny.
+// A risky action waits for the user: Allow once / Always allow this kind / Deny.
 const approvals = new Set();
 function addApproval(ev) {
   const box = document.createElement("div");
   box.className = "approval";
-  box.innerHTML = '<div class="ap-title">Allow this command?</div><pre class="ap-cmd"></pre><div class="ap-why"></div>' +
+  box.innerHTML = '<div class="ap-title"></div><pre class="ap-cmd"></pre><div class="ap-why"></div>' +
     '<div class="ap-btns"><button class="btn primary" data-d="yes">Allow once</button>' +
     '<button class="btn" data-d="always"></button><button class="btn danger" data-d="no">Deny</button></div>';
+  const what = ev.tool === "bash" ? "command" : "action";
+  box.querySelector(".ap-title").textContent = ev.title || "Allow this command?";
   box.querySelector(".ap-cmd").textContent = ev.command;
-  box.querySelector(".ap-why").textContent = `This command ${ev.reason}.`;
+  box.querySelector(".ap-why").textContent = ev.explanation || `This command ${ev.reason}.`;
   box.querySelector('[data-d="always"]').textContent = `Always allow “${ev.rule}”`;
-  box.querySelector('[data-d="always"]').title = "Allow this kind of command until pipy exits (/confirm reset undoes it)";
+  box.querySelector('[data-d="always"]').title = "Allow this kind of action until pipy exits (/confirm reset undoes it)";
   const btns = box.querySelector(".ap-btns");
   const settle = (cls, text) => { approvals.delete(box); box.classList.add(cls); btns.textContent = text; };
-  box.expire = () => settle("denied", "Not answered: the run stopped, so the command did not run.");
+  box.expire = () => settle("denied", `Not answered: the run stopped, so the ${what} did not happen.`);
   const answer = async (decision) => {
     btns.querySelectorAll("button").forEach((b) => { b.disabled = true; });
     try {
       const r = await api("/api/approve", { id: ev.id, decision });
       if (!r.ok) settle("denied", "This request is no longer waiting.");
-      else if (decision === "no") settle("denied", "Denied. The command did not run.");
+      else if (decision === "no") settle("denied", `Denied. The ${what} did not happen.`);
       else settle("allowed", decision === "always" ? `Allowed “${ev.rule}” until pipy exits.` : "Allowed once.");
     } catch (e) {
       btns.querySelectorAll("button").forEach((b) => { b.disabled = false; });
@@ -289,8 +291,29 @@ function applyState(s) {
   }
   if (!running) setStatus(s.modelError ? `⚠ ${s.modelError}` : `${s.tools.length} tools · ${s.session.saved ? "saved chat" : "not saved"}`, !!s.modelError);
   renderEmpty();
+  renderTrust();
   if (folderChanged) loadTree();
 }
+function renderTrust() {
+  const files = state.untrusted || [];
+  $("trustbar").hidden = !files.length;
+  const list = $("trustfiles"); list.textContent = "";
+  files.slice(0, 6).forEach((name, i) => {
+    if (i) list.append(", ");
+    const code = document.createElement("code"); code.textContent = name; list.append(code);
+  });
+  if (files.length > 6) list.append(` and ${files.length - 6} more`);
+}
+$("trustbtn").addEventListener("click", async () => {
+  if (running) return toast("Wait for the agent to finish first");
+  const names = (state.untrusted || []).join("\n  ");
+  if (!confirm(`Trust ${state.cwd}?\n\npipy will use:\n  ${names}\n\nThe model follows AGENTS.md, and .pipy/settings.json and .env can change settings, API endpoints and the environment of every command. Only trust folders whose files you wrote or checked.`)) return;
+  try {
+    const r = await api("/api/trust", { trust: true });
+    applyState(r.state);
+    toast(r.message, 6000);
+  } catch (e) { toast(e.message); }
+});
 function renderEmpty() {
   if (!state) return;
   const ctx = state.contextFiles.length ? ` · reads ${state.contextFiles.join(", ")}` : "";

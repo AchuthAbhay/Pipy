@@ -74,9 +74,11 @@ class ApprovalRequest:
 
     id: str
     tool: str
-    command: str
+    command: str  # what is asked about: the shell command, or the tool and path
     reason: str
     rule: str  # what "always" allows for the rest of the session, e.g. "git push"
+    title: str = "Allow this command?"
+    explanation: str = ""  # one sentence for the UI, e.g. "This command deletes files or folders."
     type: str = field(default="approval", init=False)
 
 

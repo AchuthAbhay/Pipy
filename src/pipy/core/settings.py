@@ -38,7 +38,8 @@ class Settings:
     # Ask before bash commands: "risky" (deleting, git push, sudo...), "all", or "off".
     confirm_commands: str = "risky"
     shell_path: str | None = None
-    bash_timeout: float | None = None
+    # Seconds before a shell command is stopped, unless the model asks for another limit. 0 = none.
+    bash_timeout: float | None = 600
     compaction: CompactionSettings = field(default_factory=CompactionSettings)
     append_system_prompt: str | None = None
     system_prompt: str | None = None
@@ -153,10 +154,13 @@ def project_settings_path(cwd: Path) -> Path:
     return project_dir(cwd) / "settings.json"
 
 
-def load_settings(cwd: Path, *, use_env: bool = True) -> Settings:
+def load_settings(cwd: Path, *, use_env: bool = True, project: bool = True) -> Settings:
+    """Defaults, then ~/.pipy/agent/settings.json, then (if ``project``, i.e. the folder is trusted)
+    ./.pipy/settings.json, then PIPY_* environment variables."""
     settings = Settings()
     _merge(settings, _normalise(_read_json(global_settings_path())))
-    _merge(settings, _normalise(_read_json(project_settings_path(cwd))))
+    if project:
+        _merge(settings, _normalise(_read_json(project_settings_path(cwd))))
     if use_env:
         _merge(settings, _env_overrides())
     return settings

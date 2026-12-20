@@ -111,14 +111,48 @@ def _result_text(event: ToolEnd) -> Text:
     return out
 
 
+def ask_trust(cwd: Path, files: list[Path], console: Console | None = None) -> str:
+    """Ask whether to use a folder's project files: "always", "once" or "no" (the default)."""
+    from pipy.core.trust import describe
+
+    console = console or Console()
+    body = Text()
+    body.append("This folder has files that change what pipy does:\n\n", Style(color="#e6e6ef"))
+    for path in files[:12]:
+        body.append(f"  {describe(path, cwd)}\n", Style(color=S.ACCENT))
+    if len(files) > 12:
+        body.append(f"  … and {len(files) - 12} more\n", Style(color=S.DIM))
+    body.append(
+        "\nInstructions (AGENTS.md) are followed by the model, and .pipy/settings.json and .env can change "
+        "settings, API endpoints and the environment of every command. Only trust folders whose files "
+        "you wrote or checked. Not trusting is safe: pipy still works, it just ignores these files.",
+        Style(color=S.DIM),
+    )
+    console.print(Panel(body, title=f"Trust {_short_path(cwd)}?", title_align="left",
+                        border_style=S.WAITING, padding=(0, 1)))
+    console.print(S.key_hints([("y", "yes, trust this folder"), ("o", "only this time"), ("n", "no (default)")]))
+    while True:
+        try:
+            answer = console.input(f"[{S.WAITING}]?[/] ").strip().lower()
+        except (KeyboardInterrupt, EOFError):
+            answer = "n"
+        decision = {"y": "always", "yes": "always", "o": "once", "once": "once", "": "no", "n": "no", "no": "no"}
+        if answer in decision:
+            result = decision[answer]
+            label = {"always": "Trusted. pipy will use these files here from now on.",
+                     "once": "Using these files for this run only.",
+                     "no": "Not trusted: pipy ignores these files. Use /trust later if you change your mind."}
+            console.print(Text(f"  {label[result]}", Style(color=S.OFFLINE if result == "no" else S.READY)))
+            return result
+        console.print(Text("  Type y, o or n.", Style(color=S.DIM)))
+
+
 def ask_approval(console: Console, request: ApprovalRequest) -> str:
-    """Show a risky command and ask: returns "yes", "always" or "no" (the default)."""
+    """Show a risky action and ask: returns "yes", "always" or "no" (the default)."""
     body = Text()
     body.append(request.command + "\n\n", Style(color="#e6e6ef", bold=True))
-    body.append("This command ", Style(color=S.DIM))
-    body.append(request.reason, Style(color=S.WAITING))
-    body.append(".", Style(color=S.DIM))
-    console.print(Panel(body, title="Allow this command?", title_align="left", border_style=S.WAITING,
+    body.append(request.explanation or f"This command {request.reason}.", Style(color=S.WAITING))
+    console.print(Panel(body, title=request.title, title_align="left", border_style=S.WAITING,
                         padding=(0, 1)))
     hint = S.key_hints([("y", "yes, once"), ("a", f"always allow {request.rule!r} until pipy exits"),
                         ("n", "no (default)")])

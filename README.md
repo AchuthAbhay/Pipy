@@ -29,8 +29,11 @@ by side. The agent's edits open as diffs you can accept or reject change by chan
 - **A light editor in your browser**: file explorer, code editor with syntax highlighting, and
   chat side by side. The agent's edits open as diffs you **accept or undo per change**, and you can
   send selected code to the chat with `Ctrl+L`.
-- **Asks before risky commands** such as deleting files, `git push` or `sudo`: allow once, always,
-  or deny, in the terminal and in the browser.
+- **Asks before risky actions**: deleting files, `git push`, `sudo`, inline code, uploads, reading
+  secret files such as `.env` or `~/.ssh`, and writing outside the project folder. Allow once,
+  always, or deny, in the terminal and in the browser.
+- **Folder trust**: a cloned repo's `AGENTS.md`, `.pipy/settings.json`, `.env`, skills and prompts
+  are ignored until you trust the folder.
 - **Four interfaces**: the web editor, a terminal REPL, a full-screen terminal UI, and a
   print/JSON mode for scripts and pipes.
 - **Any model**: local or cloud, chosen per run with `--model provider/model` or switched live with
@@ -76,6 +79,7 @@ pipy --model ollama/qwen3:8b
 ```bash
 # put your key in a .env file:  GROQ_API_KEY=gsk_...
 #   ~/.pipy/agent/.env  for every project, or  .env  in the project folder
+#   (a project .env is used once you trust that folder; pipy asks the first time)
 #   (from a clone: cp .env.example .env)
 pipy --model groq/openai/gpt-oss-120b
 ```
@@ -105,6 +109,7 @@ pipy -c                                      # continue the last session in this
 pipy -r                                      # pick a session to resume
 pipy --ui tui                                # full-screen terminal UI
 pipy --tools read,grep,find,ls               # read-only agent
+pipy --trust -p "run the tests"              # use this folder's AGENTS.md, .env... for this run
 ```
 
 ### The start screen
@@ -136,7 +141,8 @@ Inside a chat, type `/help`. The commands:
 |---|---|
 | `/model [provider/]name` | show or switch the model, e.g. `/model groq/openai/gpt-oss-120b` |
 | `/providers` | list providers, local or cloud, and whether their API keys are set |
-| `/confirm [risky\|all\|off\|reset]` | show or change when pipy asks before shell commands (see *Safety*) |
+| `/confirm [risky\|all\|off\|reset]` | show or change when pipy asks before risky actions (see *Safety*) |
+| `/trust [yes\|no]` | show or change whether pipy uses this folder's project files (see *Safety*) |
 | `/new`, `/resume`, `/fork` | start, reopen or branch a session |
 | `/compact [focus]` | summarise older messages to free up context |
 | `/session`, `/name` | show session info, name the session |
@@ -230,7 +236,8 @@ Settings are merged in this order: built-in defaults, `~/.pipy/agent/settings.js
 | `defaultTools` | `["read","bash","edit","write"]` | plain names replace the list, `+x` / `-x` modify it |
 | `maxTurns` | `50` | model turns per prompt |
 | `restrictToWorkspace` | `false` | file tools refuse paths outside the folder (see *Safety*) |
-| `confirmCommands` | `"risky"` | ask before shell commands: `"risky"`, `"all"` or `"off"` (see *Safety*) |
+| `confirmCommands` | `"risky"` | ask before risky actions: `"risky"`, `"all"` (every shell command too) or `"off"` (see *Safety*) |
+| `bashTimeout` | `600` | seconds before a shell command is stopped, unless the model asks for another limit; `0` = none |
 | `compaction` | `{enabled, reserveTokens: 16384, keepRecentTokens: 20000}` | auto-compaction |
 | `systemPrompt` / `appendSystemPrompt` | none | replace or extend the system prompt |
 
@@ -239,9 +246,13 @@ Environment variables: `PIPY_PROVIDER`, `PIPY_MODEL`, `PIPY_BASE_URL`, `OLLAMA_H
 
 **Project context and extensions**
 
+Everything from the project folder below (rules, settings, `.env`, skills, prompt templates) is only
+used once you trust the folder; files in `~/.pipy/agent/` are always used. See *Safety*.
+
 | What | Where |
 |---|---|
 | Rules for the agent | `AGENTS.md` or `CLAUDE.md` in the project (and its parent folders), plus `~/.pipy/agent/AGENTS.md` for every project |
+| Project settings and keys | `./.pipy/settings.json` and `./.env` (global: `~/.pipy/agent/settings.json` and `~/.pipy/agent/.env`) |
 | Skills | `./.pipy/skills/<name>/SKILL.md` or `~/.pipy/agent/skills/` (see [`examples/skills`](https://github.com/AchuthAbhay/Pipy/tree/master/examples/skills)) |
 | Prompt templates | `./.pipy/prompts/*.md` or `~/.pipy/agent/prompts/` (see [`examples/prompts`](https://github.com/AchuthAbhay/Pipy/tree/master/examples/prompts)) |
 | Saved sessions | `~/.pipy/agent/sessions/` |
@@ -265,26 +276,55 @@ prompts appear only as short previews.
 
 ## Safety
 
-pipy runs shell commands and edits files on your machine, with your permissions. Some points:
+pipy runs shell commands and edits files on your machine, with your permissions. It has three
+layers of guardrails. They protect against accidents and casual misuse; **they are not a sandbox.**
 
-- **pipy asks before risky shell commands**: deleting files (`rm`, `del`, `Remove-Item`), `git push`,
-  `git reset --hard`, `git clean`, `git checkout --`, deleting branches, rewriting history, `sudo`,
-  permission changes, killing programs, uninstalling, publishing (`npm publish`, `gh pr merge`...),
-  disk tools, shutdown, and running downloaded code (`curl ... | bash`). It also looks inside
-  `bash -c "..."`, `(...)` and `a && b`. You can answer **yes** (once), **always** (this kind of
-  command until pipy exits) or **no**. If you say no, the command does not run and the model is told
-  not to work around it. Stopping a run while it waits counts as no.
-- Choose how careful it is with `--confirm risky|all|off`, `"confirmCommands"` in settings.json, or
-  `/confirm` during a chat (`/confirm reset` forgets your "always" answers). With `-p` / JSON mode
-  nobody can answer, so commands that need approval are refused (use `--confirm off` in scripts you
-  trust).
-- The check is a guard against accidents, not a sandbox: a command can always hide what it does
-  (inside a script file, for example). Run pipy in folders you trust, and review what it changes
-  (the web UI shows every diff).
-- `restrictToWorkspace` only limits the file tools. **`bash` can still reach any path.** For an
+**1. It asks before risky actions.** You can answer **yes** (once), **always** (this kind of action
+until pipy exits) or **no**. If you say no, nothing happens and the model is told not to work around
+it. Stopping a run while it waits counts as no. pipy asks before:
+
+- shell commands that delete files (`rm`, `del`, `Remove-Item`, `find -delete`), throw away git work
+  (`git reset --hard`, `git clean`, `git checkout --`, deleting branches, rewriting history), `git
+  push`, `sudo`, permission changes, killing programs, uninstalling, publishing (`npm publish`, `gh pr
+  merge`...), disk tools and shutdown;
+- **inline code** (`python -c`, `node -e`, `perl -e`...), which pipy cannot check;
+- **uploads**: `curl` or `wget` sending data, `scp`, `rsync` to another machine, `nc`;
+- running downloaded code (`curl ... | bash`);
+- **secret files**: reading, searching or changing `.env`, `~/.ssh`, `~/.aws`, `*.pem`, `*.key`,
+  `.netrc`, `.npmrc` and similar, with any tool or command. What pipy reads is sent to the model
+  provider. Searching a whole folder skips these files;
+- **writing outside the project folder** with the `write` or `edit` tools.
+
+It also looks inside `bash -c "..."`, `(...)` and `a && b`. Choose how careful it is with
+`--confirm risky|all|off`, `"confirmCommands"` in settings.json, or `/confirm` during a chat
+(`/confirm reset` forgets your "always" answers). With `-p` / JSON mode nobody can answer, so these
+actions are refused (use `--confirm off` in scripts you trust).
+
+**2. Project files need your trust.** A repository you clone can contain an `AGENTS.md` (instructions
+the model follows), a `.pipy/settings.json` (which could turn approvals off, send your API key to
+another server through a provider's `baseUrl`, or choose the shell), a `.env` (environment variables
+for pipy and every command), and skills and prompt templates. The first time you start pipy in such
+a folder, it lists these files and asks whether to trust the folder: **yes** (remember it, including
+the folders inside), **only this time**, or **no** (pipy still works and ignores the files). The web
+UI shows the same choice as a banner. Change it later with `/trust yes` or `/trust no`; trusted
+folders are listed in `~/.pipy/agent/trusted-folders.json`. In `-p` / JSON mode pipy never asks: it
+ignores the files and says so, and `--trust` uses them for one run.
+
+**3. Commands have a time limit.** A shell command is stopped after 10 minutes unless the model asks
+for another limit (`bashTimeout` in settings; `0` turns it off).
+
+**What it does not protect against:**
+
+- A command can always hide what it does, for example inside a script file the agent wrote, or a
+  test that runs code. Shell redirections such as `echo > file.py` are not checked either.
+- Prompt injection: text the model reads (a web page, a README, test output) can try to steer it.
+  The checks above limit the damage, but only a careful model and your review stop it.
+- `restrictToWorkspace` only limits the file tools; **`bash` can still reach any path.** For an
   agent that cannot change anything, use `--tools read,grep,find,ls`.
-- A project's `.env` and `.pipy/settings.json` can change which model and endpoint pipy uses, so be
-  careful running it inside repositories you did not write.
+- With `--confirm off` nothing is checked.
+
+Run pipy in folders you trust, and review what it changes (the web UI shows every diff). For real
+isolation, run it inside a container or virtual machine.
 
 ## How it works
 
@@ -317,7 +357,8 @@ src/pipy/
     messages.py       message helpers (repair after interrupts, token estimates)
     dotenv.py         .env loader
     changes.py        originals of files the agent edits, for review / undo
-    approval.py       which shell commands are risky, and waiting for the user's answer
+    approval.py       which actions are risky (commands, secret files, outside writes), and waiting for the answer
+    trust.py          trusted folders, and the project files that need trust
   tools/              read, write, edit, bash, grep, find, ls (+ truncation, path helpers)
   modes/              launcher.py (start screen), REPL, full-screen TUI, print/JSON, slash commands,
                       style.py (banner, colours), keys.py (key presses), and the web editor:
@@ -347,7 +388,7 @@ interchangeable with Pi's.
 
 ```bash
 pip install -e ".[dev]"
-pytest                  # 138 tests, no network, Ollama or API keys needed
+pytest                  # 209 tests, no network, Ollama or API keys needed
 ruff check .
 mypy src                # also: mypy --platform win32 src, mypy --platform darwin src
 ```

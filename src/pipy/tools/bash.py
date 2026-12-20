@@ -129,7 +129,8 @@ def create_bash_tool(ctx: ToolContext) -> ToolDefinition:
             "Execute a bash command in the current working directory. Returns stdout and stderr. "
             f"Output is truncated to last {DEFAULT_MAX_LINES} lines or "
             f"{DEFAULT_MAX_BYTES // 1024}KB (whichever is hit first). If truncated, full output is "
-            "saved to a temp file. Optionally provide a timeout in seconds."
+            "saved to a temp file. Optionally provide a timeout in seconds"
+            + (f" (default {ctx.bash_timeout_default:g}s)." if ctx.bash_timeout_default else ".")
         ),
         args_schema=BashInput,
     )

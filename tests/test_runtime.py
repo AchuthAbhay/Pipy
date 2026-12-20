@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from langchain_core.messages import AIMessage
 
+from pipy.core import trust
 from pipy.core.compaction import plan_compaction, serialize_conversation
 from pipy.core.events import AgentEnd, Notice
 from pipy.core.runtime import AgentSession
@@ -52,6 +53,7 @@ def test_expand_templates_and_skills(workspace: Path, settings: Settings, tmp_pa
     skill_dir = workspace / ".pipy" / "skills" / "deploy"
     skill_dir.mkdir(parents=True)
     (skill_dir / "SKILL.md").write_text("---\nname: deploy\ndescription: Deploy it\n---\nRun ./deploy.sh")
+    trust.trust(workspace)
     session = make_session(workspace, settings, ScriptedChatModel(), tmp_path)
     assert session.expand_input("/fix tests") == "Fix tests now"
     expanded = session.expand_input("/skill:deploy to staging")

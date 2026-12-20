@@ -15,9 +15,10 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 
+from pipy.core import trust
 from pipy.core.agent import Agent
 from pipy.core.approval import MODES as CONFIRM_MODES
-from pipy.core.approval import Approvals, risky_reason
+from pipy.core.approval import Approvals, check_tool_call
 from pipy.core.changes import ChangeTracker
 from pipy.core.compaction import plan_compaction, should_compact, summarize
 from pipy.core.events import (
@@ -62,8 +63,12 @@ class AgentSession:
         session: SessionManager,
         *,
         model_factory: ModelFactory = create_chat_model,
+        trusted: bool | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
+        # Project files (AGENTS.md, .pipy/settings.json, .env, skills, prompts) are only used in a
+        # trusted folder. None: look it up in ~/.pipy/agent/trusted-folders.json.
+        self.trusted = trust.is_trusted(self.cwd) if trusted is None else trusted
         self.settings = settings
         self.session = session
         self._model_factory = model_factory
@@ -95,17 +100,40 @@ class AgentSession:
             self.settings.provider, self.settings.model = latest
 
     def reload_resources(self) -> None:
-        self.context_files = load_context_files(self.cwd)
-        self.skills = load_skills(self.cwd)
-        self.templates = load_prompt_templates(self.cwd)
+        self.context_files = load_context_files(self.cwd, project=self.trusted)
+        self.skills = load_skills(self.cwd, project=self.trusted)
+        self.templates = load_prompt_templates(self.cwd, project=self.trusted)
         self._agent = None
+
+    # ----- folder trust -------------------------------------------------------
+    def untrusted_files(self) -> list[Path]:
+        """Project files pipy is ignoring because this folder is not trusted (empty if trusted)."""
+        return [] if self.trusted else trust.project_files(self.cwd)
+
+    def trust_folder(self) -> list[Path]:
+        """Trust this folder from now on and load its instructions, skills and prompt templates.
+
+        Returns the files that only take effect after a restart (``.env``, ``.pipy/settings.json``).
+        """
+        pending = [p for p in self.untrusted_files() if p.name in (".env", "settings.json")]
+        trust.trust(self.cwd)
+        self.trusted = True
+        self.reload_resources()
+        return pending
+
+    def forget_trust(self) -> bool:
+        """Stop trusting this folder (from the next start, or now for instructions and skills)."""
+        removed = trust.forget(self.cwd)
+        self.trusted = trust.is_trusted(self.cwd)
+        self.reload_resources()
+        return removed
 
     def tool_definitions(self) -> list[ToolDefinition]:
         ctx = ToolContext(
             cwd=self.cwd,
             restrict_to_workspace=self.settings.restrict_to_workspace,
             shell_path=self.settings.shell_path,
-            bash_timeout_default=self.settings.bash_timeout,
+            bash_timeout_default=self.settings.bash_timeout or None,  # 0 means no limit
             before_write=self.changes.before_write,
         )
         return create_tools(self.tool_names, ctx)
@@ -149,32 +177,29 @@ class AgentSession:
         return mode if mode in CONFIRM_MODES else "risky"
 
     def _approve(self, name: str, args: dict[str, Any], write: Callable[[Any], None]) -> str | None:
-        """Agent hook: ask the user before risky bash commands. Returns the denial text, if any."""
-        if name != "bash" or self.confirm_mode == "off":
+        """Agent hook: ask the user before risky tool calls. Returns the denial text, if any."""
+        check = check_tool_call(name, args, self.cwd, mode=self.confirm_mode,
+                                restrict_to_workspace=self.settings.restrict_to_workspace)
+        if check is None:
             return None
-        command = str(args.get("command", ""))
-        found = risky_reason(command)
-        if found is None and self.confirm_mode == "all":
-            found = ("bash", "runs a shell command (every command needs approval)")
-        if found is None:
-            return None
-        rule, reason = found
-        if self.approvals.is_allowed(rule):
-            log.info("Allowed for this session (%s): %s", rule, preview(command))
+        what = "command" if name == "bash" else "action"
+        if self.approvals.is_allowed(check.rule):
+            log.info("Allowed for this session (%s): %s", check.rule, preview(check.subject))
             return None
         if not self.can_ask:
-            log.warning("Refused without asking (%s, nobody can approve here): %s", rule, preview(command))
+            log.warning("Refused without asking (%s, nobody can approve here): %s", check.rule, preview(check.subject))
             return (
-                f"Error: not run. This command {reason}, so it needs the user's approval, but nobody can approve "
-                "in this mode. Do not try to work around this; tell the user the command you wanted to run. "
-                "(The user can allow such commands with --confirm off.)"
+                f"Error: not done. {check.explanation} It needs the user's approval, but nobody can approve "
+                f"in this mode. Do not try to work around this; tell the user the {what} you wanted to do. "
+                "(The user can turn these checks off with --confirm off.)"
             )
-        ticket = self.approvals.open(rule)
-        log.info("Waiting for approval (%s): %s", rule, preview(command))
-        write(ApprovalRequest(ticket.id, name, command, reason, rule))
+        ticket = self.approvals.open(check.rule)
+        log.info("Waiting for approval (%s): %s", check.rule, preview(check.subject))
+        reason = check.explanation.removeprefix("This command ").rstrip(".")
+        write(ApprovalRequest(ticket.id, name, check.subject, reason, check.rule, check.title, check.explanation))
         if self.approvals.wait(ticket) == "no":
             return (
-                "Error: the user declined to run this command. Do not retry it or work around it; "
+                f"Error: the user declined this {what}. Do not retry it or work around it; "
                 "explain what you wanted to do and ask the user how to continue."
             )
         return None
@@ -322,6 +347,7 @@ class AgentSession:
             raise ValueError(f"Not a folder: {folder}")
         old = self.cwd
         self.cwd = target
+        self.trusted = trust.is_trusted(target)
         self.reload_resources()
         self.switch_session(
             SessionManager.create(target, persist=self.session.path is not None, root=self.session.root)

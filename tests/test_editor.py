@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from langchain_core.messages import AIMessage
 
+from pipy.core import trust
 from pipy.core.changes import ChangeTracker
 from pipy.core.runtime import AgentSession
 from pipy.core.session import SessionManager
@@ -50,6 +51,7 @@ def test_open_folder_switches_everything(workspace: Path, settings: Settings, tm
     other = tmp_path / "other"
     other.mkdir()
     (other / "AGENTS.md").write_text("Other rules")
+    trust.trust(other)
     session = AgentSession(workspace, settings, SessionManager.create(workspace, persist=False), model_factory=lambda _: ScriptedChatModel())
     old_id = session.session.session_id
     session.open_folder(other)
