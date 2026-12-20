@@ -40,6 +40,8 @@ def normalise(char: str) -> str:
 
 class _WindowsKeys:
     def read(self) -> str:
+        if sys.platform != "win32":  # pragma: no cover - only built on Windows
+            raise OSError("Windows key reader used on another platform")
         import msvcrt
 
         char = msvcrt.getwch()

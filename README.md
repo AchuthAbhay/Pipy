@@ -1,5 +1,7 @@
 # pipy
 
+[![CI](https://github.com/AchuthAbhay/Pipy/actions/workflows/ci.yml/badge.svg)](https://github.com/AchuthAbhay/Pipy/actions/workflows/ci.yml)
+
 **A small, hackable coding agent for your terminal and browser, written in Python.**
 
 pipy reads, edits and runs code in your project folder. It works with **local models** (Ollama,
@@ -337,9 +339,14 @@ interchangeable with Pi's.
 ```bash
 pip install -e ".[dev]"
 pytest                  # 138 tests, no network, Ollama or API keys needed
-ruff check src tests
-mypy src
+ruff check .
+mypy src                # also: mypy --platform win32 src, mypy --platform darwin src
 ```
+
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push to
+`master` and every pull request: ruff, mypy for the Linux, Windows and macOS code paths, a syntax
+check of the web UI script, the tests on Linux (Python 3.11, 3.12, 3.13), Windows and macOS, and a
+package build that installs the wheel and runs `pipy --version`.
 
 Tests use `tests/fakes.py::ScriptedChatModel`, a fake model that returns scripted replies.
 

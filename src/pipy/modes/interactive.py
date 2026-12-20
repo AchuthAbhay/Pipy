@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 from rich.console import Console, Group
 from rich.live import Live
@@ -31,10 +33,13 @@ from pipy.modes import style as S
 from pipy.modes.commands import run_command
 from pipy.modes.render import describe_call, preview_result
 
-try:  # Optional line editing / history on POSIX.
-    import readline
+# Optional line editing / history. Loaded dynamically: the module only exists on POSIX, and
+# a static import would make type checks fail on one platform or the other.
+readline: Any
+try:
+    readline = importlib.import_module("readline")
 except ImportError:  # pragma: no cover - Windows
-    readline = None  # type: ignore[assignment]
+    readline = None
 
 TOOL_COLOURS = {"bash": "#f5c542", "read": "#00d7ff", "edit": "#ff5fd7", "write": "#ff5fd7"}
 
