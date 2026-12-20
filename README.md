@@ -11,9 +11,10 @@ OpenAI-compatible APIs), and you can switch between them in the middle of a conv
 It is a Python port of the core of [Pi](https://github.com/badlogic/pi-mono)'s coding agent, built
 on [LangChain](https://python.langchain.com/) and [LangGraph](https://langchain-ai.github.io/langgraph/).
 
-**In the terminal:** chat with the agent and watch it read, edit (with red/green diffs) and run code.
+**In the terminal:** pick a provider and model, then chat with the agent and watch it read, edit
+and run code.
 
-![pipy in the terminal: it reads todo.py, fixes a bug with a one-line edit, runs pytest and explains the fix](docs/images/terminal-chat.png)
+![Demo: run pipy, pick Groq and a model on the start screen, then ask it to fix a bug. It reads todo.py, edits one line (shown as a red/green diff), runs pytest and explains the fix.](docs/images/demo.gif)
 
 **In the browser** (`pipy --ui web`): a light editor with a file explorer, code editor and chat side
 by side. The agent's edits open as diffs you can accept or reject change by change.
