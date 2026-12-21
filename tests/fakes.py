@@ -67,3 +67,5 @@ class ScriptedChatModel(BaseChatModel):
                     ],
                 )
             )
+        if message.usage_metadata:  # providers send usage in the last chunk
+            yield ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=message.usage_metadata))

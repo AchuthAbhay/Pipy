@@ -8,6 +8,7 @@ is updated rather than re-created.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -140,7 +141,9 @@ def summarize(
     messages: list[BaseMessage],
     previous_summary: str | None = None,
     instructions: str | None = None,
+    on_response: Callable[[BaseMessage], None] | None = None,
 ) -> str:
+    """Ask the model for a summary. ``on_response`` sees the raw reply (for token usage)."""
     prompt = f"<conversation>\n{serialize_conversation(messages)}\n</conversation>\n\n"
     if previous_summary:
         prompt += f"<previous-summary>\n{previous_summary}\n</previous-summary>\n\n"
@@ -148,6 +151,8 @@ def summarize(
     if instructions:
         prompt += f"\n\nAdditional focus: {instructions}"
     response = model.invoke([SystemMessage(content=SUMMARY_SYSTEM), HumanMessage(content=prompt)])
+    if on_response is not None:
+        on_response(response)
     summary = text_of(response).strip()
     if not summary:
         raise RuntimeError("Compaction failed: the model returned an empty summary.")

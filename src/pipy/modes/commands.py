@@ -202,6 +202,28 @@ def _hidden_note(session: AgentSession) -> str:
     return f" Hidden from it: {', '.join(hidden)}." if hidden else ""
 
 
+@command("usage", "Show tokens used and the estimated cost of this session, per model", "cost")
+def _usage(session: AgentSession, _: str) -> CommandOutcome:
+    from pipy.core.pricing import PRICES_AS_OF, format_cost_of, format_tokens, format_usage, price_for
+
+    usage = session.usage()
+    if not usage.calls:
+        return CommandOutcome("No model calls in this session yet.")
+    lines = [f"This session: {format_usage(usage)} ({usage.calls} model call{'s' if usage.calls != 1 else ''})"]
+    if len(usage.by_model) > 1:
+        for model, part in sorted(usage.by_model.items(), key=lambda kv: -kv[1].cost):
+            lines.append(f"  {model}: {format_tokens(part.total_tokens)} tokens · {format_cost_of(part)}")
+    price = price_for(session.model_label, session.settings)
+    if price is None:
+        lines.append(f"No price known for {session.model_label}, so its cost is not counted. Add it under "
+                     f"\"pricing\" in settings.json, e.g. \"{session.model_label}\": "
+                     "{\"input\": 0.5, \"output\": 1.5} (US dollars per million tokens).")
+    elif price.input or price.output:
+        lines.append(f"{session.model_label}: ${price.input:g} in / ${price.output:g} out per million tokens.")
+    lines.append(f"Costs are estimates from prices of {PRICES_AS_OF}; your provider's bill is what counts.")
+    return CommandOutcome("\n".join(lines))
+
+
 @command("providers", "List model providers (local and cloud) and whether their API keys are set")
 def _providers(session: AgentSession, _: str) -> CommandOutcome:
     rows = provider_status(session.settings)

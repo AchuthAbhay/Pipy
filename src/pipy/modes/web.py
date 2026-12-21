@@ -129,6 +129,7 @@ class WebApp:
             "contextFiles": [f.path.name for f in s.context_files],
             "trusted": s.trusted,
             "untrusted": [describe(path, s.cwd) for path in s.untrusted_files()],
+            "usage": s.usage().to_dict(),
             "sandbox": None if s.sandbox is None else {
                 "image": s.sandbox.config.image,
                 "network": s.sandbox.config.network,

@@ -198,6 +198,20 @@ function setText(text, final) {
   if (final) { renderText(true); textEl = null; }
   else if (!renderPending) { renderPending = true; requestAnimationFrame(() => renderText(false)); }
 }
+function renderCost(u) {
+  const btn = $("costbtn");
+  btn.hidden = !u || !u.calls;
+  if (!u || !u.calls) return;
+  btn.textContent = u.costText;
+  btn.title = `This chat: ${u.text} (${u.calls} model call${u.calls === 1 ? "" : "s"}). Costs are estimates. Click for details.`;
+}
+$("costbtn").addEventListener("click", () => { if (running) return; input.value = "/usage"; submit(); });
+function addUsage(run) {
+  if (!run || !run.calls) return;
+  const d = document.createElement("div");
+  d.className = "usage"; d.textContent = run.text;
+  (turnEl || log).appendChild(d); scrollDown();
+}
 function addNotice(text, level) {
   const d = document.createElement("div");
   d.className = "notice " + (level || ""); d.textContent = text;
@@ -289,6 +303,7 @@ function applyState(s) {
     $("ctxbar").style.background = pct > 85 ? "var(--err)" : pct > 65 ? "var(--warn)" : "var(--accent)";
     $("ctxt").textContent = `${fmtK(s.contextTokens)} / ${fmtK(s.contextWindow)}`;
   }
+  renderCost(s.usage);
   if (!running) setStatus(s.modelError ? `⚠ ${s.modelError}` : `${s.tools.length} tools · ${s.session.saved ? "saved chat" : "not saved"}`, !!s.modelError);
   renderEmpty();
   renderTrust();
@@ -440,6 +455,7 @@ function handleEvent(ev) {
     }
     case "notice": addNotice(ev.text, ev.level === "error" ? "error" : "warn"); break;
     case "approval": addApproval(ev); break;
+    case "usage": addUsage(ev.run); renderCost(ev.session); break;
     case "agent_end":
       setText("", true);
       expireApprovals();

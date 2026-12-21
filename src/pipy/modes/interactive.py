@@ -27,6 +27,7 @@ from pipy.core.events import (
     TextDelta,
     ToolEnd,
     ToolStart,
+    UsageReport,
 )
 from pipy.core.runtime import AgentSession
 from pipy.modes import style as S
@@ -178,6 +179,7 @@ def render_events(console: Console, events: Iterator[AgentEvent], session: Agent
     status: Status | None = None
     started = time.monotonic()
     tools = 0
+    report: UsageReport | None = None
 
     def thinking(label: str = "Thinking") -> None:
         nonlocal status
@@ -239,6 +241,8 @@ def render_events(console: Console, events: Iterator[AgentEvent], session: Agent
                 stop_status()
                 colour = S.OFFLINE if event.level == "error" else S.WAITING
                 console.print(Text(f"▲ {event.text}", Style(color=colour)))
+            elif isinstance(event, UsageReport):
+                report = event
             elif isinstance(event, AgentEnd):
                 stop_status()
                 stop_live()
@@ -260,6 +264,10 @@ def render_events(console: Console, events: Iterator[AgentEvent], session: Agent
     summary = f"✓ {time.monotonic() - started:.1f}s"
     if tools:
         summary += f" · {tools} tool call{'s' if tools != 1 else ''}"
+    if report is not None and report.run["calls"]:
+        summary += f" · {report.run['text']}"
+        if report.session["calls"] > report.run["calls"]:
+            summary += f" · session {report.session['costText']}"
     console.print(Text(summary, Style(color=S.DIM)))
 
 

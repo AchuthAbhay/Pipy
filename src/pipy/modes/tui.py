@@ -13,7 +13,16 @@ try:
 except ImportError as error:  # pragma: no cover
     raise ImportError("The TUI needs Textual: pip install 'pipy-agent[tui]'") from error
 
-from pipy.core.events import AgentEnd, ApprovalRequest, AssistantMessage, Notice, TextDelta, ToolEnd, ToolStart
+from pipy.core.events import (
+    AgentEnd,
+    ApprovalRequest,
+    AssistantMessage,
+    Notice,
+    TextDelta,
+    ToolEnd,
+    ToolStart,
+    UsageReport,
+)
 from pipy.core.messages import text_of
 from pipy.core.runtime import AgentSession
 from pipy.modes.commands import run_command
@@ -115,6 +124,8 @@ class PipyApp(App[None]):
             self._ask_approval(event)
         elif isinstance(event, Notice):
             self.log_view.write(Text(event.text, style="yellow"))
+        elif isinstance(event, UsageReport) and event.run["calls"]:
+            self.log_view.write(Text(f"{event.run['text']} · session {event.session['costText']}", style="dim"))
         elif isinstance(event, AgentEnd) and event.reason != "stop":
             self.log_view.write(Text(f"[{event.reason}] {event.error or ''}", style="red"))
 

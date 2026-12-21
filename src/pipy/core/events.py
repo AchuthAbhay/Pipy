@@ -82,8 +82,21 @@ class ApprovalRequest:
     type: str = field(default="approval", init=False)
 
 
+@dataclass
+class UsageReport:
+    """Tokens and cost of the run that just ended, and of the whole session so far.
+
+    Sent just before ``AgentEnd``. ``run`` and ``session`` are ``pipy.core.pricing.Usage.to_dict()``.
+    """
+
+    run: dict[str, Any]
+    session: dict[str, Any]
+    type: str = field(default="usage", init=False)
+
+
 AgentEvent = (
     AgentStart | TurnStart | TextDelta | AssistantMessage | ToolStart | ToolEnd | AgentEnd | Notice | ApprovalRequest
+    | UsageReport
 )
 
 

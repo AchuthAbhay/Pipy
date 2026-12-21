@@ -30,9 +30,11 @@ from pipy.core.events import (
     ToolEnd,
     ToolStart,
     TurnStart,
+    UsageReport,
 )
 from pipy.core.messages import estimate_tokens
 from pipy.core.models import create_chat_model, parse_model_ref
+from pipy.core.pricing import Usage, format_usage, session_usage, stamp
 from pipy.core.resources import (
     ContextFile,
     PromptTemplate,
@@ -286,20 +288,25 @@ class AgentSession:
         try:
             for event in self.agent.stream(self.session.build_context()):
                 if isinstance(event, AssistantMessage):
+                    stats.usage.add(*stamp(event.message, self.model_label, self.settings), self.model_label)
                     self.session.append_message(event.message)
                 elif isinstance(event, ToolEnd):
                     self.session.append_message(event.result)
+                elif isinstance(event, AgentEnd):
+                    yield self._usage_report(stats.usage)
                 stats.observe(event)
                 yield event
             finished = True
         except KeyboardInterrupt:
             stats.end("aborted")
+            yield self._usage_report(stats.usage)
             yield AgentEnd("aborted")
             return
         except Exception as error:  # noqa: BLE001 - surface provider errors to the UI
             message = self._describe_error(error)
             log_exception(log, "✖ Run failed after %s: %s", stats.elapsed(), message)
             stats.end("error", log_it=False)
+            yield self._usage_report(stats.usage)
             yield AgentEnd("error", message)
             return
         finally:
@@ -307,6 +314,14 @@ class AgentSession:
             if not finished and not stats.ended:
                 stats.end("stopped by the UI")
         yield from self._auto_compact()
+
+    # ----- token usage and cost ----------------------------------------------------
+    def usage(self) -> Usage:
+        """Tokens and cost of every model call saved in this session (all branches)."""
+        return session_usage(self.session.entries, self.model_label, self.settings)
+
+    def _usage_report(self, run: Usage) -> UsageReport:
+        return UsageReport(run.to_dict(), self.usage().to_dict())
 
     def _describe_error(self, error: Exception) -> str:
         text = f"{type(error).__name__}: {error}"
@@ -348,8 +363,16 @@ class AgentSession:
         plan = plan_compaction(self.session.branch(), self.settings.compaction.keep_recent_tokens)
         if plan is None or not plan.to_summarize:
             return None
-        summary = summarize(self.model, plan.to_summarize, plan.previous_summary, instructions)
-        self.session.append_compaction(summary, plan.first_kept_entry_id, plan.tokens_before)
+        replies: list[Any] = []
+        summary = summarize(self.model, plan.to_summarize, plan.previous_summary, instructions,
+                            on_response=replies.append)
+        used = None
+        if replies:
+            tokens_in, tokens_out, cached, cost = stamp(replies[0], self.model_label, self.settings)
+            used = {"model": self.model_label, "inputTokens": tokens_in, "outputTokens": tokens_out,
+                    "cachedTokens": cached, "cost": cost}
+            log.info("Compaction used %s", format_usage(_one_call(tokens_in, tokens_out, cached, cost)))
+        self.session.append_compaction(summary, plan.first_kept_entry_id, plan.tokens_before, used)
         return summary
 
     # ----- session switching -----------------------------------------------------
@@ -410,6 +433,12 @@ class AgentSession:
         return text
 
 
+def _one_call(tokens_in: int, tokens_out: int, cached: int, cost: float | None) -> Usage:
+    usage = Usage()
+    usage.add(tokens_in, tokens_out, cached, cost)
+    return usage
+
+
 class _RunStats:
     """Turns, tool calls, tokens and timings of one run, logged as it goes."""
 
@@ -422,6 +451,7 @@ class _RunStats:
         self.tool_errors = 0
         self.tokens_in = 0
         self.tokens_out = 0
+        self.usage = Usage()  # filled by AgentSession.prompt, with costs
         self.ended = False
         self._tool_started: dict[str, tuple[float, str]] = {}
 
@@ -468,7 +498,9 @@ class _RunStats:
             return
         errors = f", {self.tool_errors} failed" if self.tool_errors else ""
         tokens = ""
-        if self.tokens_in or self.tokens_out:
+        if self.usage.calls:
+            tokens = f", {format_usage(self.usage)}"
+        elif self.tokens_in or self.tokens_out:
             tokens = f", {self.tokens_in:,} in / {self.tokens_out:,} out tokens"
         summary = f"{self.turns} turns, {self.tools} tool calls{errors}{tokens}, {self.elapsed()}"
         if reason == "stop":

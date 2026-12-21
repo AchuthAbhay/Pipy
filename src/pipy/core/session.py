@@ -166,9 +166,14 @@ class SessionManager:
     def append_model_change(self, provider: str, model: str) -> str:
         return self._append("model_change", provider=provider, modelId=model)["id"]
 
-    def append_compaction(self, summary: str, first_kept_entry_id: str | None, tokens_before: int) -> str:
+    def append_compaction(
+        self, summary: str, first_kept_entry_id: str | None, tokens_before: int,
+        usage: dict[str, Any] | None = None,
+    ) -> str:
+        extra = {"usage": usage} if usage else {}
         return self._append(
-            "compaction", summary=summary, firstKeptEntryId=first_kept_entry_id, tokensBefore=tokens_before
+            "compaction", summary=summary, firstKeptEntryId=first_kept_entry_id, tokensBefore=tokens_before,
+            **extra,
         )["id"]
 
     def set_name(self, name: str) -> str:

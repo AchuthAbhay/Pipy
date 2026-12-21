@@ -44,6 +44,8 @@ by side. The agent's edits open as diffs you can accept or reject change by chan
   chats are summarised automatically when they near the model's context window.
 - **Project context**: picks up `AGENTS.md` / `CLAUDE.md` rules, reusable **skills** (`SKILL.md`)
   and **prompt templates** (`/review`, `/name args`).
+- **Token and cost tracking**: every run shows the tokens it used and what it cost (for example
+  `3.2k in · 45 out · $0.0011`), and `/usage` totals the chat per model. Local models are free.
 - **Logs**: each step is logged to the terminal with timings and token counts. Full tracebacks go
   to a log file.
 - **No build step, few dependencies**: the web UI is one HTML file served by Python's standard library.
@@ -149,6 +151,7 @@ Inside a chat, type `/help`. The commands:
 | `/sandbox [on\|off]` | show or change whether shell commands run in a Docker container (see *Safety*) |
 | `/new`, `/resume`, `/fork` | start, reopen or branch a session |
 | `/compact [focus]` | summarise older messages to free up context |
+| `/usage` (or `/cost`) | tokens used and estimated cost of this chat, per model (see *Tokens and cost*) |
 | `/session`, `/name` | show session info, name the session |
 | `/reload`, `/quit` | reload AGENTS.md / skills / templates, exit |
 | `/skill:name`, `/template args` | run a skill or prompt template |
@@ -245,6 +248,7 @@ Settings are merged in this order: built-in defaults, `~/.pipy/agent/settings.js
 | `sandbox` | `false` | run shell commands in Docker: `true`, or `{enabled, image: "python:3.12-slim", network: "none", memory: "2g", cpus: 2}`; `network` is `"none"` or `"bridge"` (see *Safety*) |
 | `compaction` | `{enabled, reserveTokens: 16384, keepRecentTokens: 20000}` | auto-compaction |
 | `systemPrompt` / `appendSystemPrompt` | none | replace or extend the system prompt |
+| `pricing` | built-in prices | model prices in US dollars per million tokens, e.g. `{"groq/llama-3.3-70b-versatile": {"input": 0.59, "output": 0.79, "cachedInput": 0.3}}` (see *Tokens and cost*) |
 
 Environment variables: `PIPY_PROVIDER`, `PIPY_MODEL`, `PIPY_BASE_URL`, `OLLAMA_HOST`,
 `PIPY_LOG_LEVEL`, `PIPY_AGENT_DIR`.
@@ -270,7 +274,7 @@ pipy logs each step to the terminal it runs in and to `~/.pipy/agent/logs/pipy.l
 22:58:52 INFO     ▶ Run started  groq/openai/gpt-oss-120b  'Fix calc.py and rerun it to confirm.'
 22:58:53 INFO       turn 1: model replied in 0.6s (1 tool call, 922 in / 43 out tokens)
 22:58:53 INFO         ✓ bash: python check_calc.py  (0.1s, 282 chars)
-22:58:56 INFO     ■ Run finished  (6 turns, 5 tool calls, 6,905 in / 357 out tokens, 3.5s)
+22:58:56 INFO     ■ Run finished  (6 turns, 5 tool calls, 6.9k in · 357 out · $0.0025, 3.5s)
 22:58:56 ERROR    ✖ Run failed after 0.0s: OpenAIModelNotFoundError: ... (traceback in ...pipy.log)
 ```
 
@@ -278,6 +282,26 @@ By default the terminal shows INFO with `--ui web`, only warnings and errors in 
 modes, and nothing in the full-screen UI. Change it with `--log-level debug|info|warning|error|off`.
 The log file always records everything, including tracebacks. API keys are never logged, and
 prompts appear only as short previews.
+
+## Tokens and cost
+
+pipy counts the tokens of every model call, as reported by the provider, and prices them:
+
+- **after each run**: the terminal prints `✓ 2.5s · 1 tool call · 3.2k in · 45 out · $0.0011 · session
+  $0.0154`, and the web UI shows the same line under the reply;
+- **for the whole chat**: the web UI's header shows the chat's cost (click it for details), and
+  `/usage` lists tokens and cost per model. Totals are saved with the chat, so they survive restarts
+  and model switches, and include compaction summaries;
+- **in scripts**: `--mode json` emits a `usage` event before `agent_end`, and the log has each run's
+  total.
+
+Prices come from a built-in table of Groq, OpenAI and Anthropic models
+([`core/pricing.py`](https://github.com/AchuthAbhay/Pipy/blob/master/src/pipy/core/pricing.py), dated),
+including cheaper cached input and long-prompt prices where the provider has them. Local models
+(Ollama, LM Studio, llama.cpp, vLLM, and providers with `"local": true`) are free. For a model with no
+known price (Groq's Llama models list none, for example) the tokens are still counted and the cost
+shows as *unknown* until you add the price under `"pricing"` in settings.json. Prices change: treat
+the numbers as estimates, and your provider's bill as the truth.
 
 ## Safety
 
@@ -389,6 +413,7 @@ src/pipy/
     approval.py       which actions are risky (commands, secret files, outside writes), and waiting for the answer
     trust.py          trusted folders, and the project files that need trust
     sandbox.py        Docker sandbox for shell commands
+    pricing.py        model prices, and token and cost totals
   tools/              read, write, edit, bash, grep, find, ls (+ truncation, path helpers)
   modes/              launcher.py (start screen), REPL, full-screen TUI, print/JSON, slash commands,
                       style.py (banner, colours), keys.py (key presses), and the web editor:
@@ -418,7 +443,7 @@ interchangeable with Pi's.
 
 ```bash
 pip install -e ".[dev]"
-pytest                  # 245 tests, no network, Ollama or API keys needed
+pytest                  # 256 tests, no network, Ollama or API keys needed
 ruff check .
 mypy src                # also: mypy --platform win32 src, mypy --platform darwin src
 ```

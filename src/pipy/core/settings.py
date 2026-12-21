@@ -58,6 +58,9 @@ class Settings:
     system_prompt: str | None = None
     # Per-provider endpoints: {"groq": {"base_url": ..., "api_key_env": ..., "local": bool}}.
     providers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Model prices in US dollars per million tokens, over the built-in table:
+    # {"groq/llama-3.3-70b-versatile": {"input": 0.59, "output": 0.79, "cachedInput": 0.3}}.
+    pricing: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -149,6 +152,8 @@ def _merge(settings: Settings, data: dict[str, Any]) -> None:
                 if isinstance(conf, dict):
                     merged = {**settings.providers.get(name.lower(), {}), **conf}
                     settings.providers = {**settings.providers, name.lower(): merged}
+        elif key == "pricing" and isinstance(value, dict):
+            settings.pricing = {**settings.pricing, **{k: v for k, v in value.items() if isinstance(v, dict)}}
         elif key == "default_tools" and isinstance(value, list):
             settings.default_tools = apply_tool_selection(settings.default_tools, value)
         else:
