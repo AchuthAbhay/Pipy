@@ -25,7 +25,7 @@ from pipy.config import agent_dir
 
 ROOT = "pipy"
 LEVELS = ("debug", "info", "warning", "error")
-_NOISY = ("httpx", "httpcore", "openai", "anthropic", "urllib3", "langchain", "langsmith", "ollama")
+_NOISY = ("httpx", "httpcore", "openai", "anthropic", "urllib3", "langchain", "langsmith", "ollama", "google_genai")
 _INSTALLED = "_pipy_handler"
 
 

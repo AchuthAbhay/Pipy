@@ -144,7 +144,8 @@ Inside a chat, type `/help`. The commands:
 
 | Command | What it does |
 |---|---|
-| `/model [provider/]name` | show or switch the model, e.g. `/model groq/openai/gpt-oss-120b` |
+| `/model [provider/]name` | list models (recommended ones starred) or switch, e.g. `/model 1` or `/model groq/openai/gpt-oss-20b` |
+| `/recommend` | models recommended for coding, and the key or `ollama pull` each needs |
 | `/providers` | list providers, local or cloud, and whether their API keys are set |
 | `/confirm [risky\|all\|off\|reset]` | show or change when pipy asks before risky actions (see *Safety*) |
 | `/trust [yes\|no]` | show or change whether pipy uses this folder's project files (see *Safety*) |
@@ -208,6 +209,30 @@ slashes work as they are (`groq/openai/gpt-oss-120b`).
 | `together`, `deepseek`, `cerebras`, `fireworks`, `mistral` | cloud | `<NAME>_API_KEY` | `deepseek/deepseek-chat` |
 | `openai` | cloud | `OPENAI_API_KEY` | `openai/gpt-4.1` |
 | `anthropic` | cloud | `ANTHROPIC_API_KEY` | `anthropic/claude-sonnet-5-5` |
+| `vertex` | cloud | `VERTEX_API_KEY` | `vertex/gemini-3.5-flash` |
+
+**Google Vertex AI** uses a Vertex AI API key (express mode), with no Google Cloud project setup.
+API keys cannot list models, so `/model` offers `gemini-3.5-flash`, `gemini-3.1-pro-preview`,
+`gemini-3-flash-preview` and `gemini-2.5-flash`; any other Gemini model works as
+`/model vertex/<id>`. Needs the `google` extra (included in `[all]`).
+
+**Choosing a model.** An agent needs a model that calls tools reliably. pipy smooths over common
+slips: it retries rejected tool calls, gives Gemini a simpler `edit` schema, runs tool calls that
+local models write as text, and stops a model that repeats the same failing call. One test task
+(read a file, fix a bug with `edit`, run the tests with `bash`, write a note) gave, in December 2026:
+
+| Model | Result |
+|---|---|
+| `vertex/gemini-3.5-flash`, `gemini-3.1-pro-preview`, `gemini-3-flash-preview`, `gemini-2.5-flash` | completed |
+| `groq/openai/gpt-oss-20b`, `groq/qwen/qwen3.8-27b` | completed |
+| `groq/openai/gpt-oss-120b` | fixed the bug, but often skips the last step |
+| `ollama/qwen2.5-coder:7b` | uses the tools, but gives up after a failed edit |
+| `ollama/mistral` (7B) | describes the steps instead of calling tools |
+| `ollama/phi3`, `ollama/llama2` | cannot call tools in Ollama (pipy says so) |
+
+Small local models are fine for questions and small edits; for multi-step work use a cloud model or
+a larger local one. The models that did best are starred as recommended for coding in `/model`, the
+launcher and the web model picker; `/recommend` lists them with what each needs.
 
 **API keys** go in the shell or in a `.env` file: either `.env` in the folder you run pipy from, or
 `~/.pipy/agent/.env` for every project. Shell variables win over the project `.env`, which wins
@@ -239,7 +264,7 @@ Settings are merged in this order: built-in defaults, `~/.pipy/agent/settings.js
 | `defaultProvider` / `defaultModel` | `ollama` / `mistral:latest` | the model used at start-up (`/model` saves your choice here) |
 | `providers` | built-in presets | per-provider `baseUrl`, `apiKeyEnv`, `local` |
 | `baseUrl` | provider default | endpoint for `ollama`, `openai` or `anthropic` |
-| `contextWindow` | `32768` | when to auto-compact (also Ollama's `num_ctx`) |
+| `contextWindow` | the model's | when to auto-compact. Default: the model's own window, up to 200K (Gemini, Claude, GPT, Groq's `gpt-oss` and `qwen3`), else `32768`. Also Ollama's `num_ctx`, which stays `32768` unless set, as it decides how much memory the model uses |
 | `defaultTools` | `["read","bash","edit","write"]` | plain names replace the list, `+x` / `-x` modify it |
 | `maxTurns` | `50` | model turns per prompt |
 | `restrictToWorkspace` | `false` | file tools refuse paths outside the folder (see *Safety*) |
@@ -443,7 +468,7 @@ interchangeable with Pi's.
 
 ```bash
 pip install -e ".[dev]"
-pytest                  # 256 tests, no network, Ollama or API keys needed
+pytest                  # 292 tests, no network, Ollama or API keys needed
 ruff check .
 mypy src                # also: mypy --platform win32 src, mypy --platform darwin src
 ```

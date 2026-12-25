@@ -43,7 +43,8 @@ class Settings:
     model: str = "mistral:latest"
     base_url: str | None = None
     temperature: float | None = None
-    context_window: int = 32_768
+    # Tokens the model can take. None: the model's own window (see models.context_window_for).
+    context_window: int | None = None
     max_turns: int = 50
     default_tools: list[str] = field(default_factory=lambda: list(DEFAULT_TOOLS))
     restrict_to_workspace: bool = False

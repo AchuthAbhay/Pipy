@@ -68,7 +68,7 @@ def ran(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Record the commands that actually reach the bash tool (without running a shell)."""
     calls: list[str] = []
 
-    def fake_execute(tool: Any, name: str, args: dict[str, Any]) -> tuple[str, bool]:
+    def fake_execute(tool: Any, name: str, args: dict[str, Any], available: Any = None) -> tuple[str, bool]:
         calls.append(args.get("command", ""))
         return "ran", False
 

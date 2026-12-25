@@ -2,6 +2,10 @@
 
 Every ``oldText`` is matched against the *original* file and must occur exactly
 once. Edits may not overlap. Line endings (CRLF/LF) and a UTF-8 BOM are kept.
+
+One change can also be given flat, as ``oldText`` and ``newText`` (Pi accepts this legacy form
+too). Smaller models garble arrays of objects (Gemini 2.5 Flash turns ``edits`` items into calls
+to made-up tools), and the flat form avoids the array altogether.
 """
 
 from __future__ import annotations
@@ -29,14 +33,35 @@ class ReplaceEdit(BaseModel):
 
 class EditInput(BaseModel):
     path: str = Field(description="Path to the file to edit (relative or absolute)")
-    edits: list[ReplaceEdit] = Field(
-        description=(
-            "One or more targeted replacements. Each edit is matched against the original file, "
-            "not incrementally. Do not include overlapping or nested edits. If two changes touch "
-            "the same block or nearby lines, merge them into one edit instead."
-        ),
-        min_length=1,
+    oldText: str | None = Field(  # noqa: N815 - matches Pi's schema
+        default=None,
+        description="For a single change: the exact text to replace (must be unique in the file). "
+                    "Use with newText, instead of edits.",
     )
+    newText: str | None = Field(  # noqa: N815
+        default=None, description="For a single change: the replacement text. Use with oldText."
+    )
+    edits: list[ReplaceEdit] | None = Field(
+        default=None,
+        description=(
+            "For several changes to one file: targeted replacements, each matched against the "
+            "original file, not incrementally. Do not include overlapping or nested edits. If two "
+            "changes touch the same block or nearby lines, merge them into one edit instead."
+        ),
+    )
+
+
+def collect_edits(old_text: str | None, new_text: str | None,
+                  edits: list[ReplaceEdit] | list[dict] | None) -> list[ReplaceEdit] | list[dict]:
+    """The edits of one call, from ``edits`` and/or the flat ``oldText``/``newText``."""
+    items: list = list(edits or [])
+    if old_text is not None or new_text is not None:
+        if old_text is None or new_text is None:
+            raise ToolError("Give both oldText and newText (or use edits).")
+        items.append({"oldText": old_text, "newText": new_text})
+    if not items:
+        raise ToolError("Nothing to change: give oldText and newText, or edits: [{oldText, newText}, ...].")
+    return items
 
 
 def apply_edits(original: str, edits: list[tuple[str, str]]) -> str:
@@ -119,13 +144,16 @@ def edit_file(ctx: ToolContext, path: str, edits: list[ReplaceEdit] | list[dict]
 
 def create_edit_tool(ctx: ToolContext) -> ToolDefinition:
     tool = StructuredTool.from_function(
-        func=lambda path, edits: edit_file(ctx, path, edits),
+        func=lambda path, oldText=None, newText=None, edits=None: edit_file(  # noqa: N803
+            ctx, path, collect_edits(oldText, newText, edits)
+        ),
         name="edit",
         description=(
-            "Edit a single file using exact text replacement. Every edits[].oldText must match a "
-            "unique, non-overlapping region of the original file. If two changes affect the same "
-            "block or nearby lines, merge them into one edit instead of emitting overlapping edits. "
-            "Do not include large unchanged regions just to connect distant changes."
+            "Edit a single file using exact text replacement. For one change pass oldText and newText; "
+            "for several changes to the same file pass edits: [{oldText, newText}, ...]. Every oldText "
+            "must match a unique, non-overlapping region of the original file. If two changes affect "
+            "the same block or nearby lines, merge them into one edit instead of emitting overlapping "
+            "edits. Do not include large unchanged regions just to connect distant changes."
         ),
         args_schema=EditInput,
     )
@@ -133,8 +161,9 @@ def create_edit_tool(ctx: ToolContext) -> ToolDefinition:
         tool,
         "Make precise file edits with exact text replacement, including multiple disjoint edits in one call",
         (
-            "Use edit for targeted changes. Batch changes to one file in a single call.",
-            "Each edits[].oldText must exactly and uniquely match the original file. Keep matches "
-            "short and non-overlapping; merge nearby changes without including large unchanged regions.",
+            "Use edit for targeted changes: oldText/newText for one change, edits for several changes to "
+            "one file.",
+            "Each oldText must exactly and uniquely match the original file. Keep matches short and "
+            "non-overlapping; merge nearby changes without including large unchanged regions.",
         ),
     )

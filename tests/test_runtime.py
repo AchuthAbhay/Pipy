@@ -146,3 +146,25 @@ def test_request_too_large_gets_a_hint(workspace: Path, settings: Settings, tmp_
     session = make_session(workspace, settings, TooBig(), tmp_path)
     end = list(session.prompt("hi"))[-1]
     assert isinstance(end, AgentEnd) and end.error is not None and "/compact" in end.error
+
+
+def test_small_windows_do_not_compact_every_run() -> None:
+    from pipy.core.compaction import should_compact
+    from pipy.core.settings import CompactionSettings
+
+    defaults = CompactionSettings()
+    assert not should_compact(900, 8192, defaults)
+    assert not should_compact(900, 16384, defaults)
+    assert should_compact(7000, 8192, defaults)       # past 3/4 of a small window
+    assert not should_compact(20000, 32768, defaults)  # reserve 8k (a quarter) at 32k
+    assert should_compact(25000, 32768, defaults)
+    assert not should_compact(110000, 131072, defaults)  # big windows keep the full 16k reserve
+    assert should_compact(115000, 131072, defaults)
+
+
+def test_models_without_tool_support_get_advice(workspace: Path, settings: Settings, tmp_path: Path) -> None:
+    error = RuntimeError("registry.ollama.ai/library/phi3:mini does not support tools (status code: 400)")
+    session = make_session(workspace, settings, ScriptedChatModel(responses=[error]), tmp_path)
+    end = list(session.prompt("hi"))[-1]
+    assert isinstance(end, AgentEnd) and end.reason == "error"
+    assert "cannot use tools" in (end.error or "") and "/model" in (end.error or "")

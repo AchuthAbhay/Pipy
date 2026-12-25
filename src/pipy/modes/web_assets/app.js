@@ -92,7 +92,7 @@ function describe(name, a) {
   switch (name) {
     case "bash": return `$ ${a.command || ""}`;
     case "read": return `read ${a.path || ""}${a.offset || a.limit ? ` [${a.offset || 1}:${a.limit || ""}]` : ""}`;
-    case "edit": { const n = (a.edits || []).length; return `edit ${a.path || ""} (${n} change${n === 1 ? "" : "s"})`; }
+    case "edit": { const n = (a.edits || []).length + (a.oldText != null ? 1 : 0); return `edit ${a.path || ""} (${n} change${n === 1 ? "" : "s"})`; }
     case "write": return `write ${a.path || ""} (${String(a.content || "").split("\n").length} lines)`;
     case "grep": return `grep "${a.pattern || ""}" in ${a.path || "."}`;
     case "find": return `find ${a.pattern || ""} in ${a.path || "."}`;
@@ -116,7 +116,10 @@ function diffHtml(oldT, newT) {
 }
 function toolInput(name, a) {
   a = a || {};
-  if (name === "edit" && Array.isArray(a.edits)) return a.edits.map((e) => diffHtml(e.oldText || "", e.newText || "")).join("");
+  if (name === "edit") {
+    const items = [...(Array.isArray(a.edits) ? a.edits : []), ...(a.oldText != null ? [{ oldText: a.oldText, newText: a.newText }] : [])];
+    if (items.length) return items.map((e) => diffHtml(e.oldText || "", e.newText || "")).join("");
+  }
   if (name === "write") {
     const lines = String(a.content || "").split("\n"), shown = lines.slice(0, 300);
     return `<div class="diff">${shown.map((t) => `<div class="a">+ ${esc(t)}</div>`).join("")}${lines.length > 300 ? `<div class="gap">… ${lines.length - 300} more lines</div>` : ""}</div>`;
@@ -970,7 +973,10 @@ function renderModels() {
   const provs = models ? Object.entries(models.providers) : [];
   provs.sort((a, b) => (a[1].where === b[1].where ? a[0].localeCompare(b[0]) : a[1].where === "local" ? -1 : 1));
   for (const [prov, info] of provs) {
-    const ms = info.models.filter((m) => !qy || `${prov}/${m}`.toLowerCase().includes(qy));
+    const rec = models.recommended || {};
+    const why = (m) => rec[`${prov}/${m}`] || rec[`${prov}/${m}`.replace(/:latest$/, "")];
+    const ms = info.models.filter((m) => !qy || `${prov}/${m}`.toLowerCase().includes(qy))
+      .sort((a, b) => (why(a) ? 0 : 1) - (why(b) ? 0 : 1));  // recommended for coding first
     if (!ms.length) continue;
     list.insertAdjacentHTML("beforeend", `<div class="grp">${esc(prov)} <span class="badge ${info.where}">${info.where}</span></div>`);
     for (const m of ms) {
@@ -978,8 +984,10 @@ function renderModels() {
       modelFlat.push(ref);
       const b = document.createElement("button");
       b.className = "mi" + (i === modelSel ? " sel" : "");
-      b.innerHTML = `<span></span>${state && ref === state.model ? '<span class="check">✓</span>' : ""}`;
+      const note = why(m);
+      b.innerHTML = `<span></span>${note ? '<span class="rec">★</span>' : ""}${state && ref === state.model ? '<span class="check">✓</span>' : ""}`;
       b.firstChild.textContent = m;
+      if (note) b.title = `Recommended for coding: ${note}`;
       b.onclick = () => chooseModel(ref);
       list.appendChild(b);
     }

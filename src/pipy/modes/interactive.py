@@ -62,7 +62,7 @@ def _prompt_header(session: AgentSession) -> Text:
     line.append(session.model_label, Style(color=S.ACCENT))
     try:
         used = session.context_tokens()
-        line.append(f" · {_tokens(used)} / {_tokens(session.settings.context_window)} ctx", Style(color=S.DIM))
+        line.append(f" · {_tokens(used)} / {_tokens(session.context_window)} ctx", Style(color=S.DIM))
     except Exception:  # noqa: BLE001 - the header must never break the prompt
         pass
     line.append(f" · {_short_path(session.cwd)}", Style(color=S.DIM))

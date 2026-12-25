@@ -201,3 +201,13 @@ def test_repl_rendering(workspace: Path) -> None:
     render_events(console, session.prompt("list files"))
     text = console.file.getvalue()  # type: ignore[attr-defined]
     assert "● ls ." in text and "⎿" in text and "Done" in text and "1 tool call" in text
+
+
+def test_recommended_models_come_first_with_a_star(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(MODELS, "groq", ["llama-a", "openai/gpt-oss-20b", "qwen/qwen3"])
+    launcher = make(tmp_path, monkeypatch, provider="groq")
+    press(launcher, "enter")
+    assert launcher.visible_models() == ["openai/gpt-oss-20b", "llama-a", "qwen/qwen3"]
+    console = Console(file=io.StringIO(), width=120, height=30, record=True)
+    console.print(launcher.render(120, 30))
+    assert "★ fastest and cheapest" in console.export_text()

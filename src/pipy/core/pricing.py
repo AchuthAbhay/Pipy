@@ -43,7 +43,8 @@ class Price:
 FREE = Price(0.0, 0.0, 0.0)
 
 # Keyed by "provider/model id". Sources: console.groq.com/docs/models,
-# developers.openai.com/api/docs/pricing (Standard tier), platform.claude.com/docs/en/about-claude/pricing.
+# developers.openai.com/api/docs/pricing (Standard tier), platform.claude.com/docs/en/about-claude/pricing,
+# cloud.google.com/vertex-ai/generative-ai/pricing.
 PRICES: dict[str, Price] = {
     # Groq (its Llama models list no public price)
     "groq/openai/gpt-oss-120b": Price(0.33, 0.71),
@@ -86,6 +87,12 @@ PRICES: dict[str, Price] = {
     "anthropic/claude-sonnet-4-6": Price(3.00, 15.00, 0.30),
     "anthropic/claude-sonnet-4-5": Price(3.00, 15.00, 0.30),
     "anthropic/claude-haiku-4-5": Price(1.00, 5.00, 0.10),
+    # Google Vertex AI, global endpoint (cloud.google.com/vertex-ai/generative-ai/pricing)
+    "vertex/gemini-3.5-flash": Price(1.50, 9.00, 0.15),
+    "vertex/gemini-3.1-pro-preview": Price(2.00, 12.00, 0.20, long_above=200_000, long=Price(4.00, 18.00, 0.40)),
+    # Output not in the Standard table; its Priority (1.8x) and Flex (0.5x) rows both give $3.00.
+    "vertex/gemini-3-flash-preview": Price(0.50, 3.00, 0.05),
+    "vertex/gemini-2.5-flash": Price(0.30, 2.50, 0.03),
 }
 
 _SNAPSHOT = re.compile(r"-\d{8}$")  # claude-sonnet-4-5-20250929 -> claude-sonnet-4-5

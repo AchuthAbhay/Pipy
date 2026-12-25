@@ -26,11 +26,12 @@ from rich.text import Text
 from pipy import __version__
 from pipy.config import agent_dir
 from pipy.core.models import (
-    BUILTIN_PROVIDERS,
+    NATIVE_CLOUD,
     ModelConfigError,
     known_providers,
     list_provider_models,
     ollama_base_url,
+    recommendation,
     resolve_openai_compatible,
 )
 from pipy.core.settings import Settings
@@ -43,6 +44,7 @@ DESCRIPTIONS = {
     "ollama": "Local models through Ollama",
     "openai": "OpenAI API: GPT models",
     "anthropic": "Anthropic API: Claude models",
+    "vertex": "Google Vertex AI: Gemini models",
     "groq": "Groq cloud: very fast open models",
     "openrouter": "OpenRouter: hundreds of models, one key",
     "together": "Together AI: open models",
@@ -78,9 +80,9 @@ def build_rows(settings: Settings) -> list[ProviderRow]:
         if name == "ollama":
             rows.append(ProviderRow(name, description, "local", ollama_base_url(settings), None))
             continue
-        if name in BUILTIN_PROVIDERS:
-            env = "OPENAI_API_KEY" if name == "openai" else "ANTHROPIC_API_KEY"
-            url = own.get("base_url") or ("https://api.openai.com/v1" if name == "openai" else "https://api.anthropic.com")
+        if name in NATIVE_CLOUD:
+            env, default_url = NATIVE_CLOUD[name]
+            url = own.get("base_url") or default_url
             rows.append(ProviderRow(name, description, "cloud", str(url), env))
         else:
             try:
@@ -249,6 +251,9 @@ class Launcher:
 
     def visible_models(self) -> list[str]:
         ids = self.model_ids or []
+        if self.model_provider is not None:  # recommended for coding first (stable sort keeps the rest)
+            name = self.model_provider.name
+            ids = sorted(ids, key=lambda m: recommendation(name, m) is None)
         query = self.models.query.lower()
         return [m for m in ids if query in m.lower()] if query else list(ids)
 
@@ -550,6 +555,9 @@ class Launcher:
             model = models[i]
             selected = i == self.models.cursor
             label = Text(model, Style(color=S.ACCENT, bold=True) if selected else Style(color="#e6e6ef"))
+            note = recommendation(row.name, model)
+            if note:
+                label.append(f"  ★ {note}", Style(color="#ffaf00"))
             if model == remembered:
                 label.append("  ↺ last used", Style(color=S.VIOLET))
             table.add_row(

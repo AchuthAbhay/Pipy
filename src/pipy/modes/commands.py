@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from weakref import WeakKeyDictionary
 
 from pipy.core.models import provider_status
 from pipy.core.runtime import AgentSession
@@ -100,14 +101,132 @@ def _fork(session: AgentSession, arg: str) -> CommandOutcome:
     return CommandOutcome("Forked into a new session. Edit and resend the message.", prefill=text, cleared=True)
 
 
-@command("model", "Show the model, or /model [provider/]name to switch")
+# The numbered list the last /model showed, per session, so /model 3 can pick from it.
+_MODEL_LISTS: WeakKeyDictionary[AgentSession, list[str]] = WeakKeyDictionary()
+
+
+def _available_models(session: AgentSession) -> list[tuple[str, str, list[str]]]:
+    """(provider, "local"/"cloud", model ids) for every provider that answers."""
+    from pipy.core.models import list_available_models, list_provider_models
+
+    found = [(name, info["where"], list(info["models"]))
+             for name, info in list_available_models(session.settings).items() if info.get("models")]
+    for name in ("openai", "anthropic"):  # vertex comes from list_available_models
+        try:
+            models = list_provider_models(session.settings, name)
+        except Exception:  # noqa: BLE001 - no key, offline...: just leave it out
+            continue
+        if models:
+            found.append((name, "cloud", models))
+    return found
+
+
+def _list_models(session: AgentSession) -> CommandOutcome:
+    from pipy.core.models import RECOMMENDED, recommendation
+
+    lines = [f"Model: {session.model_label}", ""]
+    numbered: list[str] = []
+    order = list(RECOMMENDED)
+    starred = False
+    for provider, where, models in _available_models(session):
+        lines.append(f"{provider} ({where})")
+        # Recommended models first, best first; the rest keep the provider's order.
+        ranked = sorted(models, key=lambda m: order.index(f"{provider}/{m}".removesuffix(":latest"))
+                        if recommendation(provider, m) else len(order))
+        for model in ranked:
+            numbered.append(f"{provider}/{model}")
+            note = recommendation(provider, model)
+            star = "*" if note else " "
+            starred = starred or bool(note)
+            mark = f"  - {note}" if note else ""
+            if numbered[-1] == session.model_label:
+                mark += "  <- current"
+            lines.append(f"  {len(numbered):>3} {star} {model}{mark}")
+    _MODEL_LISTS[session] = numbered
+    if starred:
+        lines.append("")
+        lines.append("* recommended for coding (finished pipy's multi-step coding test). See /recommend.")
+    no_key = [name for name, where, ready in provider_status(session.settings)
+              if where == "cloud" and "not set" in ready]
+    if no_key:
+        lines.append("")
+        lines.append(f"Not listed, no API key set: {', '.join(no_key)}. Put keys in ~/.pipy/agent/.env "
+                     "(see /providers).")
+    if not numbered:
+        lines.append("No models found: start Ollama, or set an API key (see /providers).")
+    else:
+        lines.append("")
+        lines.append("Switch with /model <number> (e.g. /model 1) or /model provider/name.")
+    return CommandOutcome("\n".join(lines))
+
+
+def _check_model(session: AgentSession, ref: str) -> str | None:
+    """Why ``ref`` is not a model the provider offers (None if it is, or if pipy cannot tell)."""
+    from difflib import get_close_matches
+
+    from pipy.core.models import list_provider_models, parse_model_ref
+
+    if any(ch.isspace() for ch in ref):
+        return f"{ref!r} is not a model name (names have no spaces). Use /model to list the models."
+    provider, model = parse_model_ref(ref, session.settings.provider, session.settings)
+    try:
+        models = list_provider_models(session.settings, provider, timeout=4.0)
+    except Exception:  # noqa: BLE001 - offline or no key: let the switch itself report problems
+        return None
+    if not models or model in models or f"{model}:latest" in models:
+        return None
+    close = get_close_matches(model, models, n=3, cutoff=0.4)
+    hint = f" Did you mean {', '.join(close)}?" if close else ""
+    return f"{provider} has no model {model!r}.{hint} Use /model to list the models."
+
+
+@command("model", "List models, or switch: /model <number> or /model [provider/]name")
 def _model(session: AgentSession, arg: str) -> CommandOutcome:
-    if not arg.strip():
-        return CommandOutcome(f"Model: {session.model_label}")
-    session.set_model(arg.strip())
+    ref = arg.strip()
+    if not ref:
+        return _list_models(session)
+    if ref.isdigit():
+        numbered = _MODEL_LISTS.get(session)
+        if numbered is None:
+            _list_models(session)
+            numbered = _MODEL_LISTS.get(session, [])
+        index = int(ref) - 1
+        if not 0 <= index < len(numbered):
+            return CommandOutcome(f"No model number {ref}. Use /model to list the models.")
+        ref = numbered[index]
+    else:
+        problem = _check_model(session, ref)
+        if problem:
+            return CommandOutcome(problem)
+    session.set_model(ref)
     save_global_setting("defaultProvider", session.settings.provider)
     save_global_setting("defaultModel", session.settings.model)
     return CommandOutcome(f"Switched to {session.model_label}.")
+
+
+@command("recommend", "Models recommended for coding, and how to get them", "recommended")
+def _recommend(session: AgentSession, _: str) -> CommandOutcome:
+    from pipy.core.models import RECOMMENDED, parse_model_ref
+
+    status = {name: (where, ready) for name, where, ready in provider_status(session.settings)}
+    lines = ["Recommended for coding (best first):", ""]
+    width = max(len(ref) for ref in RECOMMENDED)
+    for ref, note in RECOMMENDED.items():
+        provider, _model = parse_model_ref(ref, session.settings.provider, session.settings)
+        where, ready = status.get(provider, ("", ""))
+        if ref == session.model_label:
+            state = "current"
+        elif "not set" in ready:
+            state = ready.split("  (")[0] + ": add it to ~/.pipy/agent/.env"  # "GROQ_API_KEY not set: ..."
+        elif where == "cloud":
+            state = "ready"
+        else:
+            state = f"local; to install: ollama pull {ref.partition('/')[2]}"
+        lines.append(f"  {ref:<{width}}  {note}")
+        lines.append(f"  {'':<{width}}  [{state}]")
+    lines += ["", "Switch with /model provider/name, e.g. /model vertex/gemini-3.5-flash.",
+              "Small local models (7B) often fail multi-step tasks; use a cloud model for real work."]
+    return CommandOutcome("\n".join(lines))
 
 
 @command("confirm", "Ask before risky actions: /confirm risky|all|off, or /confirm reset")
@@ -254,7 +373,7 @@ def _session(session: AgentSession, _: str) -> CommandOutcome:
         f"Model:   {session.model_label}",
         f"Tools:   {', '.join(session.tool_names) or '(none)'}",
         f"Messages: {stats['user']} user, {stats['assistant']} assistant, {stats['tool']} tool results",
-        f"Context: ~{session.context_tokens():,} / {session.settings.context_window:,} tokens",
+        f"Context: ~{session.context_tokens():,} / {session.context_window:,} tokens",
     ]
     if session.context_files:
         lines.append("Context files: " + ", ".join(str(f.path) for f in session.context_files))

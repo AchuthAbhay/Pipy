@@ -17,7 +17,7 @@ def describe_call(name: str, args: dict[str, Any]) -> str:
             extra = f" [{args.get('offset') or 1}:{args.get('limit') or ''}]"
         return f"read {args.get('path', '')}{extra}"
     if name == "edit":
-        count = len(args.get("edits") or [])
+        count = len(args.get("edits") or []) + (1 if args.get("oldText") is not None else 0)
         return f"edit {args.get('path', '')} ({count} change{'s' if count != 1 else ''})"
     if name == "write":
         lines = str(args.get("content", "")).count("\n") + 1

@@ -49,8 +49,64 @@ PRESETS: dict[str, OpenAICompatible] = {
     "vllm": OpenAICompatible("http://localhost:8000/v1", None, local=True),
 }
 
-BUILTIN_PROVIDERS = ("ollama", "openai", "anthropic")
+BUILTIN_PROVIDERS = ("ollama", "openai", "anthropic", "vertex")
+# Cloud providers with their own client library: the API key variable and the default endpoint.
+NATIVE_CLOUD: dict[str, tuple[str, str]] = {
+    "openai": ("OPENAI_API_KEY", "https://api.openai.com/v1"),
+    "anthropic": ("ANTHROPIC_API_KEY", "https://api.anthropic.com"),
+    "vertex": ("VERTEX_API_KEY", "https://aiplatform.googleapis.com"),
+}
+# Vertex AI API keys (express mode) cannot list models, so these are offered. Any other Gemini
+# model id works too with /model vertex/<id>.
+VERTEX_MODELS = ("gemini-3.5-flash", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "gemini-2.5-flash")
 PROVIDERS = (*BUILTIN_PROVIDERS, *PRESETS)
+
+# Models that finished pipy's multi-step coding test (read, edit, run tests, write a note), best
+# first, with why to pick each. Shown with a star in /model, the launcher and the web picker.
+RECOMMENDED: dict[str, str] = {
+    "vertex/gemini-3.5-flash": "best all-round for coding: reliable tool use, fast",
+    "vertex/gemini-3.1-pro-preview": "strongest: large or tricky changes (costs more)",
+    "vertex/gemini-3-flash-preview": "cheaper Gemini, still reliable",
+    "groq/qwen/qwen3.8-27b": "open model on Groq, finished every step",
+    "groq/openai/gpt-oss-20b": "fastest and cheapest, good for small tasks",
+    "ollama/qwen2.5-coder:7b": "best local model tested: questions and small edits",
+}
+
+
+# Context windows. Ollama uses ``contextWindow`` (default 32k) as num_ctx, which sets how much memory
+# the model takes, so it is never raised automatically. Cloud models get their real window, capped
+# so a long chat is compacted before each request grows huge and costly (Gemini Pro also charges
+# more above 200K tokens). Set ``contextWindow`` in settings.json to override.
+DEFAULT_CONTEXT_WINDOW = 32_768
+AUTO_CONTEXT_CAP = 200_000
+# (provider or "" for any, model id prefix, window), first match wins.
+KNOWN_CONTEXT_WINDOWS: tuple[tuple[str, str, int], ...] = (
+    ("vertex", "gemini-", 1_048_576),
+    ("anthropic", "claude-", 200_000),
+    ("openai", "gpt-5", 400_000),
+    ("openai", "gpt-4.1", 1_047_576),
+    ("openai", "gpt-4o", 128_000),
+    ("groq", "qwen/qwen3", 131_072),  # from Groq's model list
+    ("", "openai/gpt-oss", 131_072),
+    ("", "gpt-oss", 131_072),
+)
+
+
+def context_window_for(settings: Settings) -> int:
+    """The context window pipy plans for: ``contextWindow`` if set, else the model's (capped)."""
+    if settings.context_window:
+        return int(settings.context_window)
+    if settings.provider != "ollama":
+        for provider, prefix, window in KNOWN_CONTEXT_WINDOWS:
+            if provider in ("", settings.provider) and settings.model.startswith(prefix):
+                return min(window, AUTO_CONTEXT_CAP)
+    return DEFAULT_CONTEXT_WINDOW
+
+
+def recommendation(provider: str, model: str) -> str | None:
+    """Why ``provider/model`` is recommended for coding, or None. Ollama's ``:latest`` tag is ignored."""
+    ref = f"{provider}/{model}"
+    return RECOMMENDED.get(ref) or RECOMMENDED.get(ref.removesuffix(":latest"))
 
 
 class ModelConfigError(RuntimeError):
@@ -91,7 +147,7 @@ def resolve_openai_compatible(settings: Settings, provider: str) -> OpenAICompat
 def provider_status(settings: Settings) -> list[tuple[str, str, str]]:
     """(name, where it runs, readiness) for every known provider, for ``/providers``."""
     rows: list[tuple[str, str, str]] = [("ollama", "local", "no key needed")]
-    for name, env in (("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY")):
+    for name, (env, _url) in NATIVE_CLOUD.items():
         rows.append((name, "cloud", f"{env} {'set' if os.environ.get(env) else 'not set'}"))
     for name in known_providers(settings):
         if name in BUILTIN_PROVIDERS:
@@ -147,6 +203,10 @@ def _list_one(settings: Settings, name: str, timeout: float) -> dict[str, Any]:
 def list_provider_models(settings: Settings, name: str, timeout: float = 6.0) -> list[str]:
     """Chat model ids offered by one provider. Raises (ModelConfigError, OSError, ...) when it can't tell."""
     own = settings.providers.get(name) or {}
+    if name == "vertex":
+        if not os.environ.get("VERTEX_API_KEY"):
+            raise ModelConfigError("VERTEX_API_KEY is not set")
+        return list(VERTEX_MODELS)
     if name in ("openai", "anthropic"):
         env = "OPENAI_API_KEY" if name == "openai" else "ANTHROPIC_API_KEY"
         key = os.environ.get(env)
@@ -169,6 +229,16 @@ def list_provider_models(settings: Settings, name: str, timeout: float = 6.0) ->
     return list(_list_one(settings, name, timeout)["models"])
 
 
+def ollama_model_loaded(settings: Settings, model: str, timeout: float = 1.5) -> bool | None:
+    """Whether Ollama already has ``model`` in memory (None: could not tell)."""
+    try:
+        data = _get_json(f"{ollama_base_url(settings)}/api/ps", {}, timeout)
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+    names = {m.get("name") for m in data.get("models", [])} | {m.get("model") for m in data.get("models", [])}
+    return model in names or f"{model}:latest" in names
+
+
 def list_available_models(settings: Settings, timeout: float = 4.0) -> dict[str, dict[str, Any]]:
     """Ask every usable provider which models it offers.
 
@@ -177,6 +247,9 @@ def list_available_models(settings: Settings, timeout: float = 4.0) -> dict[str,
     providers are left out.
     """
     names = ["ollama"]
+    out: dict[str, dict[str, Any]] = {}
+    if os.environ.get("VERTEX_API_KEY"):
+        out["vertex"] = {"where": "cloud", "models": list(VERTEX_MODELS)}
     for name in known_providers(settings):
         if name in BUILTIN_PROVIDERS:
             continue
@@ -187,7 +260,6 @@ def list_available_models(settings: Settings, timeout: float = 4.0) -> dict[str,
         if endpoint and (endpoint.local or (endpoint.api_key_env and os.environ.get(endpoint.api_key_env))):
             names.append(name)
 
-    out: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=8) as pool:
         futures = {name: pool.submit(_list_one, settings, name, timeout) for name in names}
         for name, future in futures.items():
@@ -225,7 +297,7 @@ def _create_chat_model(settings: Settings) -> BaseChatModel:
     if provider == "ollama":
         from langchain_ollama import ChatOllama
 
-        return ChatOllama(base_url=ollama_base_url(settings), num_ctx=settings.context_window, **kwargs)
+        return ChatOllama(base_url=ollama_base_url(settings), num_ctx=context_window_for(settings), **kwargs)
 
     if provider == "openai":
         base_url = own.get("base_url") or settings.base_url
@@ -251,6 +323,17 @@ def _create_chat_model(settings: Settings) -> BaseChatModel:
             kwargs["base_url"] = base_url
         kwargs.setdefault("max_tokens", 8192)
         return ChatAnthropic(**kwargs)
+
+    if provider == "vertex":
+        try:
+            from langchain_google_genai import ChatGoogleGenerativeAI
+        except ImportError as error:
+            raise ModelConfigError("Install the Google extra: pip install 'pipy-agent[google]'") from error
+        key = os.environ.get("VERTEX_API_KEY")
+        if not key:
+            raise ModelConfigError("Set VERTEX_API_KEY to use the vertex provider (a Vertex AI API key).")
+        # Vertex AI in express mode: an API key and no Google Cloud project setup.
+        return ChatGoogleGenerativeAI(google_api_key=key, vertexai=True, **kwargs)
 
     endpoint = resolve_openai_compatible(settings, provider)
     if endpoint is not None:

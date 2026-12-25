@@ -175,3 +175,17 @@ def test_load_dotenv_priority(workspace: Path, monkeypatch: pytest.MonkeyPatch) 
     assert (os.environ["A_KEY"], os.environ["B_KEY"], os.environ["C_KEY"]) == ("project", "global", "shell")
     for name in ("A_KEY", "B_KEY"):
         monkeypatch.delenv(name)  # load_dotenv wrote os.environ directly
+
+
+def test_context_window_follows_the_model() -> None:
+    from pipy.core.models import AUTO_CONTEXT_CAP, DEFAULT_CONTEXT_WINDOW, context_window_for
+
+    assert context_window_for(Settings(provider="vertex", model="gemini-3.5-flash")) == AUTO_CONTEXT_CAP
+    assert context_window_for(Settings(provider="groq", model="openai/gpt-oss-20b")) == 131_072
+    assert context_window_for(Settings(provider="groq", model="qwen/qwen3.8-27b")) == 131_072
+    assert context_window_for(Settings(provider="anthropic", model="claude-sonnet-5-5")) == 200_000
+    # Unknown models, and Ollama (where the window sets how much memory the model uses), keep 32k.
+    assert context_window_for(Settings(provider="groq", model="allam-2-7b")) == DEFAULT_CONTEXT_WINDOW
+    assert context_window_for(Settings(provider="ollama", model="gpt-oss:20b")) == DEFAULT_CONTEXT_WINDOW
+    # contextWindow in settings.json always wins.
+    assert context_window_for(Settings(provider="vertex", model="gemini-3.5-flash", context_window=50_000)) == 50_000

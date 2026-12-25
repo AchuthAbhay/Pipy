@@ -37,8 +37,9 @@ dependencies = [
 [project.optional-dependencies]
 openai = ["langchain-openai>=1.0,<2"]
 anthropic = ["langchain-anthropic>=1.0,<2"]
+google = ["langchain-google-genai>=4,<5"]
 tui = ["textual>=0.80"]
-all = ["pipy-agent[openai,anthropic,tui]"]
+all = ["pipy-agent[openai,anthropic,google,tui]"]
 dev = ["pipy-agent[all]", "pytest>=8", "ruff>=0.6", "mypy>=1.10"]
 
 [project.urls]

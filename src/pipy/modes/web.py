@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, urlparse
 from pipy import __version__
 from pipy.core.events import AgentEnd, event_to_json
 from pipy.core.messages import from_dict, text_of
-from pipy.core.models import list_available_models, provider_status
+from pipy.core.models import RECOMMENDED, list_available_models, provider_status
 from pipy.core.runtime import AgentSession
 from pipy.core.session import SessionManager, list_sessions
 from pipy.core.trust import describe
@@ -119,7 +119,7 @@ class WebApp:
             "modelError": model_error,
             "tools": s.tool_names,
             "contextTokens": context_tokens,
-            "contextWindow": s.settings.context_window,
+            "contextWindow": s.context_window,
             "running": self.run_lock.locked(),
             "session": {
                 "id": s.session.session_id,
@@ -189,7 +189,7 @@ class WebApp:
         now = time.monotonic()
         if refresh or self._models is None or now - self._models[0] > MODELS_TTL:
             self._models = (now, list_available_models(self.session.settings))
-        return {"current": self.session.model_label, "providers": self._models[1]}
+        return {"current": self.session.model_label, "providers": self._models[1], "recommended": RECOMMENDED}
 
     def providers(self) -> list[dict[str, str]]:
         return [{"name": n, "where": w, "status": st} for n, w, st in provider_status(self.session.settings)]

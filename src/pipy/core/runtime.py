@@ -33,7 +33,7 @@ from pipy.core.events import (
     UsageReport,
 )
 from pipy.core.messages import estimate_tokens
-from pipy.core.models import create_chat_model, parse_model_ref
+from pipy.core.models import context_window_for, create_chat_model, ollama_model_loaded, parse_model_ref
 from pipy.core.pricing import Usage, format_usage, session_usage, stamp
 from pipy.core.resources import (
     ContextFile,
@@ -96,6 +96,11 @@ class AgentSession:
     @property
     def model_label(self) -> str:
         return f"{self.settings.provider}/{self.settings.model}"
+
+    @property
+    def context_window(self) -> int:
+        """Tokens the current model can take (``contextWindow``, or the model's own window)."""
+        return context_window_for(self.settings)
 
     @property
     def tool_names(self) -> list[str]:
@@ -282,6 +287,8 @@ class AgentSession:
     def prompt(self, text: str) -> Iterator[AgentEvent]:
         """Send a user message and stream the agent's events until the run ends."""
         self.session.append_message(HumanMessage(content=text))
+        if self.settings.provider == "ollama" and ollama_model_loaded(self.settings, self.settings.model) is False:
+            yield Notice(f"Loading {self.settings.model} into memory; the first reply can take a minute.")
         stats = _RunStats(self.model_label)
         log.info("▶ Run started  %s  %r", self.model_label, preview(text))
         finished = False
@@ -325,7 +332,10 @@ class AgentSession:
 
     def _describe_error(self, error: Exception) -> str:
         text = f"{type(error).__name__}: {error}"
-        if self.settings.provider == "ollama" and "connect" in text.lower():
+        if "does not support tools" in text.lower():
+            text += (f" ({self.settings.model} cannot use tools, so it cannot work as an agent. Pick another model "
+                     "with /model, for example qwen2.5-coder:7b or qwen3:8b, or start pipy with --no-tools to chat.)")
+        elif self.settings.provider == "ollama" and "connect" in text.lower():
             text += " (is Ollama running? Start it with `ollama serve`, or set baseUrl / OLLAMA_HOST)"
         elif self.settings.provider in ("lmstudio", "llamacpp", "vllm") and "connect" in text.lower():
             text += f" (is the {self.settings.provider} server running? Set providers.{self.settings.provider}.baseUrl)"
@@ -345,10 +355,10 @@ class AgentSession:
 
     def _auto_compact(self) -> Iterator[AgentEvent]:
         tokens = self.context_tokens()
-        if not should_compact(tokens, self.settings.context_window, self.settings.compaction):
+        if not should_compact(tokens, self.context_window, self.settings.compaction):
             return
         yield Notice(f"Context is ~{tokens:,} tokens; compacting older messages...")
-        log.info("Context is ~%s tokens (window %s); compacting", f"{tokens:,}", f"{self.settings.context_window:,}")
+        log.info("Context is ~%s tokens (window %s); compacting", f"{tokens:,}", f"{self.context_window:,}")
         try:
             summary = self.compact()
         except Exception as error:  # noqa: BLE001

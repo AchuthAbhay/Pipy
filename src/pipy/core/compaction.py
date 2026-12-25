@@ -76,7 +76,13 @@ class CompactionPlan:
 
 
 def should_compact(context_tokens: int, context_window: int, settings: CompactionSettings) -> bool:
-    return settings.enabled and context_tokens > context_window - settings.reserve_tokens
+    """Compact when the context no longer leaves ``reserve_tokens`` free for the reply.
+
+    The reserve is capped at a quarter of the window: with the default 16,384 reserve, a window of
+    16k or less would otherwise leave no room at all and compact after every run.
+    """
+    reserve = min(settings.reserve_tokens, context_window // 4)
+    return settings.enabled and context_tokens > context_window - reserve
 
 
 def serialize_conversation(messages: list[BaseMessage]) -> str:

@@ -16,9 +16,17 @@ def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("PIPY_AGENT_DIR", str(home / ".pipy" / "agent"))
-    for name in ("PIPY_PROVIDER", "PIPY_MODEL", "PIPY_BASE_URL", "OPENAI_API_KEY", "GROQ_API_KEY", "OLLAMA_HOST", "PIPY_LOG_LEVEL"):
+    for name in ("PIPY_PROVIDER", "PIPY_MODEL", "PIPY_BASE_URL", "OPENAI_API_KEY", "GROQ_API_KEY", "VERTEX_API_KEY", "ANTHROPIC_API_KEY", "OLLAMA_HOST", "PIPY_LOG_LEVEL"):
         monkeypatch.delenv(name, raising=False)
     return home
+
+
+@pytest.fixture(autouse=True)
+def no_ollama_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never ask a real Ollama whether a model is loaded (tests that care patch it themselves)."""
+    from pipy.core import runtime
+
+    monkeypatch.setattr(runtime, "ollama_model_loaded", lambda settings, model: None)
 
 
 @pytest.fixture

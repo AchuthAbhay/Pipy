@@ -130,7 +130,7 @@ def test_check_tool_call(workspace: Path) -> None:
 def ran(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
     calls: list[tuple[str, dict[str, Any]]] = []
 
-    def fake_execute(tool: Any, name: str, args: dict[str, Any]) -> tuple[str, bool]:
+    def fake_execute(tool: Any, name: str, args: dict[str, Any], available: Any = None) -> tuple[str, bool]:
         calls.append((name, args))
         return "ran", False
 
