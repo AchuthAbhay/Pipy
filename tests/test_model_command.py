@@ -104,15 +104,39 @@ def test_loading_notice_for_a_cold_ollama_model(session: AgentSession, monkeypat
     assert not [e for e in events if isinstance(e, Notice)]
 
 
-def test_recommend_lists_models_and_how_to_get_them(session: AgentSession, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_recommend_checks_each_model_against_the_users_key(
+    session: AgentSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("GROQ_API_KEY", "x")
+    monkeypatch.setitem(CATALOG, "groq", ["openai/gpt-oss-20b"])  # this key has no qwen3.8-27b
     text = out(session, "/recommend")
     lines = text.splitlines()
     assert lines[2].strip().startswith("vertex/gemini-3.5-flash")  # best first
-    assert "VERTEX_API_KEY not set: add it to ~/.pipy/agent/.env" in text
-    assert "[ready]" in text  # groq has a key
-    assert "[current]" in text  # ollama/qwen2.5-coder:7b
+
+    def state(ref: str) -> str:
+        return lines[lines.index(next(line for line in lines if line.strip().startswith(ref))) + 1].strip()
+
+    assert state("vertex/gemini-3.5-flash") == "[VERTEX_API_KEY not set: add it to ~/.pipy/agent/.env]"
+    assert state("groq/openai/gpt-oss-20b") == "[ready]"
+    assert state("groq/qwen/qwen3.8-27b") == "[not available to your groq key]"
+    assert state("ollama/qwen2.5-coder:7b") == "[current]"
     assert out(session, "/recommended") == text
+
+
+def test_recommend_explains_missing_ollama_models(session: AgentSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    session.settings.recommended = ["ollama/qwen3:8b", "ollama/mistral"]
+    text = out(session, "/recommend")
+    assert "[not installed: ollama pull qwen3:8b]" in text
+    assert "ollama/mistral" in text and "recommended in your settings" in text
+    assert text.count("[ready]") == 1  # mistral is installed as mistral:latest
+
+
+def test_your_own_recommendations_replace_pipys(session: AgentSession) -> None:
+    session.settings.recommended = {"groq/llama-3.3-70b-versatile": "my favourite"}
+    text = out(session, "/model")
+    assert "* llama-3.3-70b-versatile  - my favourite" in text
+    assert "best local model tested" not in text  # pipy's own list is replaced
+    assert 'from "recommended" in your settings' in text
 
 
 def test_recommendation_lookup() -> None:

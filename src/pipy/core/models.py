@@ -56,13 +56,14 @@ NATIVE_CLOUD: dict[str, tuple[str, str]] = {
     "anthropic": ("ANTHROPIC_API_KEY", "https://api.anthropic.com"),
     "vertex": ("VERTEX_API_KEY", "https://aiplatform.googleapis.com"),
 }
-# Vertex AI API keys (express mode) cannot list models, so these are offered. Any other Gemini
-# model id works too with /model vertex/<id>.
+# Vertex AI API keys (express mode) cannot list models, so these are offered, unless settings.json
+# has its own list ("models": {"vertex": [...]}). Any other Gemini id works with /model vertex/<id>.
 VERTEX_MODELS = ("gemini-3.5-flash", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "gemini-2.5-flash")
 PROVIDERS = (*BUILTIN_PROVIDERS, *PRESETS)
 
 # Models that finished pipy's multi-step coding test (read, edit, run tests, write a note), best
 # first, with why to pick each. Shown with a star in /model, the launcher and the web picker.
+# "recommended" in settings.json replaces this list (see recommended_models).
 RECOMMENDED: dict[str, str] = {
     "vertex/gemini-3.5-flash": "best all-round for coding: reliable tool use, fast",
     "vertex/gemini-3.1-pro-preview": "strongest: large or tricky changes (costs more)",
@@ -103,10 +104,24 @@ def context_window_for(settings: Settings) -> int:
     return DEFAULT_CONTEXT_WINDOW
 
 
-def recommendation(provider: str, model: str) -> str | None:
+YOUR_PICK = "recommended in your settings"
+
+
+def recommended_models(settings: Settings | None = None) -> dict[str, str]:
+    """``{provider/model: why}``, best first: "recommended" from settings.json, else pipy's list."""
+    own = settings.recommended if settings is not None else None
+    if isinstance(own, list):
+        return {str(ref): YOUR_PICK for ref in own}
+    if isinstance(own, dict):
+        return {str(ref): str(why or YOUR_PICK) for ref, why in own.items()}
+    return dict(RECOMMENDED)
+
+
+def recommendation(provider: str, model: str, settings: Settings | None = None) -> str | None:
     """Why ``provider/model`` is recommended for coding, or None. Ollama's ``:latest`` tag is ignored."""
+    chosen = recommended_models(settings)
     ref = f"{provider}/{model}"
-    return RECOMMENDED.get(ref) or RECOMMENDED.get(ref.removesuffix(":latest"))
+    return chosen.get(ref) or chosen.get(ref.removesuffix(":latest"))
 
 
 class ModelConfigError(RuntimeError):
@@ -185,13 +200,24 @@ def _get_json(url: str, headers: dict[str, str], timeout: float) -> Any:
         return json.loads(response.read().decode("utf-8"))
 
 
+def _own_models(settings: Settings, name: str) -> list[str] | None:
+    """The model ids settings.json lists for this provider ("models": {...}), if any."""
+    own = settings.models.get(name)
+    return list(own) if own is not None else None
+
+
 def _list_one(settings: Settings, name: str, timeout: float) -> dict[str, Any]:
+    own = _own_models(settings, name)
     if name == "ollama":
+        if own is not None:
+            return {"where": "local", "models": own}
         data = _get_json(f"{ollama_base_url(settings)}/api/tags", {}, timeout)
         return {"where": "local", "models": sorted(m["name"] for m in data.get("models", []))}
     endpoint = resolve_openai_compatible(settings, name)
     if endpoint is None:
-        return {"where": "cloud", "models": []}
+        return {"where": "cloud", "models": own or []}
+    if own is not None:
+        return {"where": "local" if endpoint.local else "cloud", "models": own}
     headers = {}
     if endpoint.api_key_env:
         headers["Authorization"] = f"Bearer {os.environ[endpoint.api_key_env]}"
@@ -206,12 +232,14 @@ def list_provider_models(settings: Settings, name: str, timeout: float = 6.0) ->
     if name == "vertex":
         if not os.environ.get("VERTEX_API_KEY"):
             raise ModelConfigError("VERTEX_API_KEY is not set")
-        return list(VERTEX_MODELS)
+        return _own_models(settings, "vertex") or list(VERTEX_MODELS)
     if name in ("openai", "anthropic"):
         env = "OPENAI_API_KEY" if name == "openai" else "ANTHROPIC_API_KEY"
         key = os.environ.get(env)
         if not key:
             raise ModelConfigError(f"{env} is not set")
+        if (own_list := _own_models(settings, name)) is not None:
+            return own_list
         if name == "anthropic":
             base = own.get("base_url") or "https://api.anthropic.com"
             headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
@@ -249,7 +277,7 @@ def list_available_models(settings: Settings, timeout: float = 4.0) -> dict[str,
     names = ["ollama"]
     out: dict[str, dict[str, Any]] = {}
     if os.environ.get("VERTEX_API_KEY"):
-        out["vertex"] = {"where": "cloud", "models": list(VERTEX_MODELS)}
+        out["vertex"] = {"where": "cloud", "models": _own_models(settings, "vertex") or list(VERTEX_MODELS)}
     for name in known_providers(settings):
         if name in BUILTIN_PROVIDERS:
             continue

@@ -62,6 +62,12 @@ class Settings:
     # Model prices in US dollars per million tokens, over the built-in table:
     # {"groq/llama-3.3-70b-versatile": {"input": 0.59, "output": 0.79, "cachedInput": 0.3}}.
     pricing: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Model ids to offer per provider, instead of asking the provider: {"vertex": ["gemini-3.5-flash"]}.
+    # Needed for Vertex, whose API keys cannot list models.
+    models: dict[str, list[str]] = field(default_factory=dict)
+    # Your own models recommended for coding, replacing pipy's list: ["groq/openai/gpt-oss-20b"],
+    # or with reasons: {"groq/openai/gpt-oss-20b": "fast"}. None: pipy's list.
+    recommended: dict[str, str] | list[str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -153,6 +159,11 @@ def _merge(settings: Settings, data: dict[str, Any]) -> None:
                 if isinstance(conf, dict):
                     merged = {**settings.providers.get(name.lower(), {}), **conf}
                     settings.providers = {**settings.providers, name.lower(): merged}
+        elif key == "models" and isinstance(value, dict):
+            lists = {k.lower(): [str(m) for m in v] for k, v in value.items() if isinstance(v, list)}
+            settings.models = {**settings.models, **lists}
+        elif key == "recommended" and not isinstance(value, (dict, list)):
+            continue  # ignore a malformed value rather than break every model list
         elif key == "pricing" and isinstance(value, dict):
             settings.pricing = {**settings.pricing, **{k: v for k, v in value.items() if isinstance(v, dict)}}
         elif key == "default_tools" and isinstance(value, list):

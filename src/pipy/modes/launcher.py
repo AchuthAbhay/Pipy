@@ -253,7 +253,7 @@ class Launcher:
         ids = self.model_ids or []
         if self.model_provider is not None:  # recommended for coding first (stable sort keeps the rest)
             name = self.model_provider.name
-            ids = sorted(ids, key=lambda m: recommendation(name, m) is None)
+            ids = sorted(ids, key=lambda m: recommendation(name, m, self.settings) is None)
         query = self.models.query.lower()
         return [m for m in ids if query in m.lower()] if query else list(ids)
 
@@ -555,7 +555,7 @@ class Launcher:
             model = models[i]
             selected = i == self.models.cursor
             label = Text(model, Style(color=S.ACCENT, bold=True) if selected else Style(color="#e6e6ef"))
-            note = recommendation(row.name, model)
+            note = recommendation(row.name, model, self.settings)
             if note:
                 label.append(f"  ★ {note}", Style(color="#ffaf00"))
             if model == remembered:

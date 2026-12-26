@@ -189,3 +189,33 @@ def test_context_window_follows_the_model() -> None:
     assert context_window_for(Settings(provider="ollama", model="gpt-oss:20b")) == DEFAULT_CONTEXT_WINDOW
     # contextWindow in settings.json always wins.
     assert context_window_for(Settings(provider="vertex", model="gemini-3.5-flash", context_window=50_000)) == 50_000
+
+
+def test_model_lists_and_recommendations_from_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pipy.core import models
+
+    home, project = tmp_path / "home", tmp_path / "project"
+    monkeypatch.setattr("pipy.core.settings.agent_dir", lambda: home)
+    (project / ".pipy").mkdir(parents=True)
+    home.mkdir(exist_ok=True)
+    (home / "settings.json").write_text(json.dumps(
+        {"models": {"Vertex": ["gemini-9-flash"], "groq": ["a"]}, "recommended": ["vertex/gemini-9-flash"]}))
+    (project / ".pipy" / "settings.json").write_text(json.dumps({"models": {"groq": ["b"]}, "recommended": 3}))
+    settings = load_settings(project)
+    assert settings.models == {"vertex": ["gemini-9-flash"], "groq": ["b"]}  # merged per provider
+    assert settings.recommended == ["vertex/gemini-9-flash"]  # the malformed project value is ignored
+
+    monkeypatch.setenv("VERTEX_API_KEY", "x")
+    monkeypatch.setenv("GROQ_API_KEY", "x")
+    def no_network(url: str, *args: object) -> None:
+        if "localhost" in url:
+            raise OSError("local server not running")
+        pytest.fail(f"asked {url}, but settings.json lists the models")
+
+    monkeypatch.setattr(models, "_get_json", no_network)
+    assert models.list_provider_models(settings, "vertex") == ["gemini-9-flash"]
+    assert models.list_provider_models(settings, "groq") == ["b"]
+    assert models.list_available_models(settings)["vertex"]["models"] == ["gemini-9-flash"]
+    assert models.recommendation("vertex", "gemini-9-flash", settings) == models.YOUR_PICK
+    assert models.recommendation("vertex", "gemini-3.5-flash", settings) is None
+    assert models.recommendation("vertex", "gemini-3.5-flash") is not None  # without settings: pipy's list

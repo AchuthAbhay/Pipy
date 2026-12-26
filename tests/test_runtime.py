@@ -168,3 +168,19 @@ def test_models_without_tool_support_get_advice(workspace: Path, settings: Setti
     end = list(session.prompt("hi"))[-1]
     assert isinstance(end, AgentEnd) and end.reason == "error"
     assert "cannot use tools" in (end.error or "") and "/model" in (end.error or "")
+
+
+@pytest.mark.parametrize(("provider", "error", "advice"), [
+    ("groq", "NotFoundError: Error code: 404 - {'error': {'message': 'The model `x` does not exist or you do not "
+     "have access to it.', 'code': 'model_not_found'}}", "not available to your groq API key"),
+    ("vertex", "ChatGoogleGenerativeAIError: 404 NOT_FOUND. Publisher Model was not found",
+     "not available to your vertex API key"),
+    ("ollama", "ResponseError: model 'x' not found (status code: 404)", "ollama pull x"),
+])
+def test_advice_for_models_the_key_cannot_use(workspace: Path, tmp_path: Path, provider: str, error: str,
+                                              advice: str) -> None:
+    manager = SessionManager.create(workspace, root=tmp_path / "sessions")
+    session = AgentSession(workspace, Settings(provider=provider, model="x"), manager,
+                           model_factory=lambda _: ScriptedChatModel(responses=[]))
+    assert advice in session._describe_error(RuntimeError(error))
+    assert "not available" not in session._describe_error(RuntimeError("ValueError: bad JSON"))

@@ -7,6 +7,7 @@ message as it is produced so an interrupted run still leaves a usable session.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -56,6 +57,15 @@ from pipy.tools import ToolContext, ToolDefinition, create_tools
 log = get_logger("agent")
 
 ModelFactory = Callable[[Settings], BaseChatModel]
+
+
+# Provider errors for a model the API key cannot use: OpenAI-style "model_not_found" (Groq,
+# OpenRouter...), Ollama's "model 'x' not found", Google's 404 NOT_FOUND for Gemini.
+_MODEL_MISSING = re.compile(
+    r"model_not_found|model ['\"`]?[\w.:/-]+['\"`]? not found|\b404\b.*\bmodel|\bmodel\b.*\b404\b"
+    r"|NOT_FOUND|does not exist or you do not have access",
+    re.I,
+)
 
 
 class AgentSession:
@@ -335,6 +345,15 @@ class AgentSession:
         if "does not support tools" in text.lower():
             text += (f" ({self.settings.model} cannot use tools, so it cannot work as an agent. Pick another model "
                      "with /model, for example qwen2.5-coder:7b or qwen3:8b, or start pipy with --no-tools to chat.)")
+        elif _MODEL_MISSING.search(text):
+            model, provider = self.settings.model, self.settings.provider
+            if provider == "ollama":
+                text += f" ({model} is not installed in Ollama. Install it with `ollama pull {model}`, or pick an"
+                text += " installed model with /model.)"
+            else:
+                text += (f" ({model} is not available to your {provider} API key: it may not exist, be"
+                         " retired, or need other access. Pick a model your key can use with /model; /recommend"
+                         " checks the recommended ones.)")
         elif self.settings.provider == "ollama" and "connect" in text.lower():
             text += " (is Ollama running? Start it with `ollama serve`, or set baseUrl / OLLAMA_HOST)"
         elif self.settings.provider in ("lmstudio", "llamacpp", "vllm") and "connect" in text.lower():

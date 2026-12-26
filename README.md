@@ -214,7 +214,8 @@ slashes work as they are (`groq/openai/gpt-oss-120b`).
 **Google Vertex AI** uses a Vertex AI API key (express mode), with no Google Cloud project setup.
 API keys cannot list models, so `/model` offers `gemini-3.5-flash`, `gemini-3.1-pro-preview`,
 `gemini-3-flash-preview` and `gemini-2.5-flash`; any other Gemini model works as
-`/model vertex/<id>`. Needs the `google` extra (included in `[all]`).
+`/model vertex/<id>`. If your Google project has other models, list them in `settings.json` with
+`"models": {"vertex": ["gemini-3.5-flash", "..."]}`. Needs the `google` extra (included in `[all]`).
 
 **Choosing a model.** An agent needs a model that calls tools reliably. pipy smooths over common
 slips: it retries rejected tool calls, gives Gemini a simpler `edit` schema, runs tool calls that
@@ -232,11 +233,48 @@ local models write as text, and stops a model that repeats the same failing call
 
 Small local models are fine for questions and small edits; for multi-step work use a cloud model or
 a larger local one. The models that did best are starred as recommended for coding in `/model`, the
-launcher and the web model picker; `/recommend` lists them with what each needs.
+launcher and the web model picker. `/recommend` checks each against your own keys: ready, not
+available to your key, key not set, or not installed in Ollama (with the `ollama pull` command).
+Tested other models yourself? Replace the list with `"recommended"` in `settings.json`, either
+`["groq/openai/gpt-oss-20b", "vertex/gemini-3.5-flash"]` or `{"groq/openai/gpt-oss-20b": "fast"}`.
+If a model does not exist for your key (retired, or your account lacks access), pipy says so and
+points to `/model`.
 
-**API keys** go in the shell or in a `.env` file: either `.env` in the folder you run pipy from, or
-`~/.pipy/agent/.env` for every project. Shell variables win over the project `.env`, which wins
-over the global one. `.env` is git-ignored; `.env.example` lists every key.
+### Getting your API keys
+
+pipy has no built-in keys: each person uses their own, and only for the providers they want.
+Ollama needs no key at all. For a cloud model:
+
+1. **Create a key** on the provider's site (you sign in with your own account):
+
+   | Provider | Where | Variable |
+   |---|---|---|
+   | Groq (fast open models, free tier) | console.groq.com, API Keys | `GROQ_API_KEY` |
+   | Google Vertex AI (Gemini) | Google Cloud console, Vertex AI express mode | `VERTEX_API_KEY` |
+   | OpenRouter (many models, one key) | openrouter.ai, Keys | `OPENROUTER_API_KEY` |
+   | Anthropic (Claude) | the Claude / Anthropic console, API keys | `ANTHROPIC_API_KEY` |
+   | OpenAI | platform.openai.com, API keys | `OPENAI_API_KEY` |
+
+2. **Put it in a `.env` file**, one `NAME=value` per line, for example `GROQ_API_KEY=gsk_...`.
+   Use `~/.pipy/agent/.env` (on Windows `C:\Users\<you>\.pipy\agent\.env`) for every project,
+   or `.env` in one project folder. `.env.example` lists every variable.
+3. **Start pipy.** The provider now shows as ready on the start screen, in `/model`, `/providers`
+   and the web model picker, with the models your key can use.
+
+If a provider still shows "not set":
+
+- The file must be named exactly `.env`. Windows Notepad often saves `.env.txt`; turn on file
+  name extensions in Explorer to check.
+- pipy reads `.env` when it starts: quit and start it again after changing a key (for the web UI,
+  restart the server).
+- A `.env` in a project folder is used only once you trust that folder (pipy asks the first time).
+  This stops a downloaded project from supplying its own keys or settings. `~/.pipy/agent/.env`
+  needs no trust.
+- A variable already set in your shell wins over `.env` (and a project `.env` wins over the
+  global one). Remove an old one with `Remove-Item Env:GROQ_API_KEY` (PowerShell) or
+  `unset GROQ_API_KEY`.
+
+`.env` is git-ignored, so keys are not committed.
 
 **Your own server:** any OpenAI-compatible endpoint can be added under `providers` in
 `settings.json`:
@@ -273,6 +311,8 @@ Settings are merged in this order: built-in defaults, `~/.pipy/agent/settings.js
 | `sandbox` | `false` | run shell commands in Docker: `true`, or `{enabled, image: "python:3.12-slim", network: "none", memory: "2g", cpus: 2}`; `network` is `"none"` or `"bridge"` (see *Safety*) |
 | `compaction` | `{enabled, reserveTokens: 16384, keepRecentTokens: 20000}` | auto-compaction |
 | `systemPrompt` / `appendSystemPrompt` | none | replace or extend the system prompt |
+| `models` | asked from each provider | model ids to offer per provider instead, e.g. `{"vertex": ["gemini-3.5-flash"]}` (Vertex API keys cannot list models) |
+| `recommended` | pipy's tested list | your models recommended for coding: `["groq/openai/gpt-oss-20b"]` or `{"groq/openai/gpt-oss-20b": "why"}` |
 | `pricing` | built-in prices | model prices in US dollars per million tokens, e.g. `{"groq/llama-3.3-70b-versatile": {"input": 0.59, "output": 0.79, "cachedInput": 0.3}}` (see *Tokens and cost*) |
 
 Environment variables: `PIPY_PROVIDER`, `PIPY_MODEL`, `PIPY_BASE_URL`, `OLLAMA_HOST`,
@@ -468,7 +508,7 @@ interchangeable with Pi's.
 
 ```bash
 pip install -e ".[dev]"
-pytest                  # 292 tests, no network, Ollama or API keys needed
+pytest                  # 298 tests, no network, Ollama or API keys needed
 ruff check .
 mypy src                # also: mypy --platform win32 src, mypy --platform darwin src
 ```
