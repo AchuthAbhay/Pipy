@@ -43,7 +43,9 @@ jobs:
   test:
     name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # GitHub counts time spent waiting for a free macOS runner against this limit, and free macOS
+    # runners are often busy, so macOS gets longer. The tests themselves take about 2 minutes.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 45 || 15 }}
     strategy:
       fail-fast: false
       matrix:
