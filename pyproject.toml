@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pipy-agent"
-version = "0.1.0"
+version = "0.2.0"
 description = "A small, hackable coding agent for your terminal and browser, for local and cloud models"
 readme = "README.md"
 requires-python = ">=3.11"
